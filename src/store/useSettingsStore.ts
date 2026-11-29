@@ -7,6 +7,7 @@ import { useNotificationStore } from './useNotificationStore';
 
 interface SettingsState {
   settings: SystemSettings;
+  publicBranding: Partial<SystemSettings['branding']> | null;
   backupHistory: { id: string; date: string; size: string; notes: string }[];
   isLoading: boolean;
   isSaving: boolean;
@@ -44,6 +45,7 @@ export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
       settings: initialSystemSettings,
+      publicBranding: null,
       backupHistory: [],
       isLoading: false,
       isSaving: false,
@@ -68,6 +70,7 @@ export const useSettingsStore = create<SettingsState>()(
             notifications: res.notifications ? { ...state.settings.notifications, ...res.notifications } : state.settings.notifications,
           },
           isLoaded: true,
+          publicBranding: res.branding ?? {},
           version: res.version || (res.updatedAt ? new Date(res.updatedAt).getTime() : Date.now()),
         }));
       }

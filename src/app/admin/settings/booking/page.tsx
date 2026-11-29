@@ -46,8 +46,6 @@ export default function AdminBookingSettingsPage() {
   const [workingHoursStart, setWorkingHoursStart] = useState('09:00');
   const [workingHoursEnd, setWorkingHoursEnd] = useState('22:00');
   const [slotDuration, setSlotDuration] = useState('60');
-  const [slotInterval, setSlotInterval] = useState('60');
-  const [bufferTime, setBufferTime] = useState('15');
   const [maxBookingsPerSlot, setMaxBookingsPerSlot] = useState('2');
   const [advanceBookingDays, setAdvanceBookingDays] = useState('14');
   const [minNoticeHours, setMinNoticeHours] = useState('0');
@@ -71,8 +69,6 @@ export default function AdminBookingSettingsPage() {
       setWorkingHoursStart(booking.workingHoursStart || '09:00');
       setWorkingHoursEnd(booking.workingHoursEnd || '22:00');
       setSlotDuration((booking.slotDuration || 60).toString());
-      setSlotInterval((booking.slotInterval || 60).toString());
-      setBufferTime((booking.bufferTime !== undefined ? booking.bufferTime : 15).toString());
       setMaxBookingsPerSlot((booking.maxBookingsPerSlot || 2).toString());
       setAdvanceBookingDays((booking.advanceBookingDays || 14).toString());
       setMinNoticeHours((booking.minNoticeHours !== undefined ? booking.minNoticeHours : 0).toString());
@@ -119,8 +115,6 @@ export default function AdminBookingSettingsPage() {
       workingHoursStart: normStart,
       workingHoursEnd: normEnd,
       slotDuration: Number(slotDuration) || 60,
-      slotInterval: Number(slotInterval) || 60,
-      bufferTime: Number(bufferTime) || 15,
       maxBookingsPerSlot: Number(maxBookingsPerSlot) || 2,
       advanceBookingDays: Number(advanceBookingDays) || 14,
       minNoticeHours: Number(minNoticeHours) >= 0 ? Number(minNoticeHours) : 0,
@@ -256,9 +250,9 @@ export default function AdminBookingSettingsPage() {
       <form onSubmit={handleSave} className="space-y-6">
         {/* Working Hours & Slot Times */}
         <div className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-4 shadow-xs">
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">ساعات العمل وفواصل المواعيد</h3>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">ساعات العمل</h3>
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="grid grid-cols-2 gap-3 text-xs">
             <div>
               <label className="block font-semibold mb-1">بداية العمل اليومي</label>
               <input
@@ -281,30 +275,6 @@ export default function AdminBookingSettingsPage() {
                 onBlur={() => setWorkingHoursEnd(normalizeTimeString(workingHoursEnd))}
                 placeholder="22:00"
                 className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">الفاصل بين الفترات (دقيقة)</label>
-              <input
-                type="number"
-                required
-                min={15}
-                max={240}
-                value={slotInterval}
-                onChange={(e) => setSlotInterval(e.target.value)}
-                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1">الوقت العازل Buffer (دقيقة)</label>
-              <input
-                type="number"
-                required
-                min={0}
-                max={120}
-                value={bufferTime}
-                onChange={(e) => setBufferTime(e.target.value)}
-                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-sky-500"
               />
             </div>
           </div>

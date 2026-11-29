@@ -15,6 +15,7 @@ import { useCMSStore } from '@/store/useCMSStore';
 import { useSettingsStore } from '@/store/useSettingsStore';
 import { usePathname } from 'next/navigation';
 import { normalizeMediaUrl } from '@/lib/utils';
+import { usePublicBranding } from '@/components/common/PublicBranding';
 
 import { DEFAULT_FOOTER_QUICK_LINKS, DEFAULT_FOOTER_CATEGORY_LINKS } from '@/data/settingsData';
 import { SocialBrandIcon, resolvePublicSocialItems } from '@/components/common/SocialBrandIcon';
@@ -32,8 +33,7 @@ export function Footer() {
   const activeSocial = (social && (social.facebook || social.whatsapp || (social.items && social.items.length > 0))) ? social : (settingsSocial || social);
   const isLoading = useCMSStore((s) => s.isLoading);
   const fetchPublishedContent = useCMSStore((s) => s.fetchPublishedContent);
-  const branding = useSettingsStore((s) => s.settings.branding);
-  const settingsVersion = useSettingsStore((s) => s.version);
+  const { branding, version: settingsVersion } = usePublicBranding();
   const hasBottomNavigation = useSettingsStore((s) => s.settings.mobileExperience?.enableBottomNavigation !== false);
   const logoSrc = settingsVersion === null ? '' : normalizeMediaUrl(branding?.logoUrl, settingsVersion);
   const [failedLogo, setFailedLogo] = React.useState('');
@@ -85,8 +85,8 @@ export function Footer() {
 
             <p className="text-sm text-[#DDE7EC] leading-relaxed max-w-md">
               {isAr
-                ? 'CLEANZO — مساحات نظيفة، أيام أسعد. حلول تنظيف احترافية متنقلة للعناية بالسيارات والمنازل بالبخار والتعقيم بأعلى معايير الجودة والضمان.'
-                : 'CLEANZO — Cleaner Spaces, Happier Days. Premier mobile car detailing and steam home care.'}
+                ? 'مساحات نظيفة، أيام أسعد. حلول تنظيف احترافية متنقلة للعناية بالسيارات والمنازل بالبخار والتعقيم بأعلى معايير الجودة والضمان.'
+                : 'Cleaner Spaces, Happier Days. Premier mobile car detailing and steam home care.'}
             </p>
 
             <div className="flex items-center gap-3 text-xs text-[#25B8E6] font-medium">

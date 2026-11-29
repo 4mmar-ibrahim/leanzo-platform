@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Sparkles, ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
 import { useLocaleStore } from '@/store/useLocaleStore';
 import { useAuthStore } from '@/store/useAuthStore';
-import { useSettingsStore } from '@/store/useSettingsStore';
+import { usePublicBranding } from '@/components/common/PublicBranding';
 import { normalizeMediaUrl } from '@/lib/utils';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -150,7 +150,7 @@ function RegisterForm() {
     }
   };
 
-  const branding = useSettingsStore((s) => s.settings.branding);
+  const { branding, version: brandingVersion } = usePublicBranding();
   const logoText = branding?.logoText || 'CLEANZO';
 
   return (
@@ -160,14 +160,13 @@ function RegisterForm() {
         <div className="text-center space-y-2">
           <Link href="/" aria-label={logoText} className="inline-flex items-center justify-center mb-2">
             <div className="h-11 w-auto flex items-center justify-center shrink-0">
-              {branding?.logoUrl ? (
+              {brandingVersion === null ? (
+                <span aria-hidden="true" className="h-8 w-24 animate-pulse rounded bg-slate-200 dark:bg-slate-800" />
+              ) : branding?.logoUrl ? (
                 <img
-                  src={normalizeMediaUrl(branding.logoUrl)}
+                  src={normalizeMediaUrl(branding.logoUrl, brandingVersion)}
                   alt={logoText}
                   className="h-11 w-auto max-h-11 object-contain"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = '/brand/zo/cleanzo-logo.png';
-                  }}
                 />
               ) : (
                 <Sparkles className="w-6 h-6 text-sky-500" />

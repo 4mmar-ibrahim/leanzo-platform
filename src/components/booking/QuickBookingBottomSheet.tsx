@@ -2,6 +2,7 @@
 
 import { useSupportWhatsApp } from '@/lib/supportWhatsApp';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Car,
@@ -215,6 +216,8 @@ export function QuickBookingBottomSheet({
   const [isDateOpen, setIsDateOpen] = useState(false);
   const [isTimeOpen, setIsTimeOpen] = useState(false);
   const dateDropdownRef = useRef<HTMLDivElement>(null);
+  const sheetContentRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const timeDropdownRef = useRef<HTMLDivElement>(null);
   const pendingBookingRef = useRef<{ address: any; name: string; phone: string } | null>(null);
 
@@ -455,6 +458,8 @@ export function QuickBookingBottomSheet({
   }, [selectedDateOpt, isAr]);
 
   const [liveSlots, setLiveSlots] = useState<BookingSlot[] | null>(null);
+  const [availabilityError, setAvailabilityError] = useState(false);
+  const [availabilityRetry, setAvailabilityRetry] = useState(0);
 
   const serviceDuration = useMemo(() => {
     if (!selectedService) return 45;
@@ -470,28 +475,31 @@ export function QuickBookingBottomSheet({
   }, [selectedService, selectedPkg, selectedAddonsList]);
 
   useEffect(() => {
-    if (!selectedDate || !selectedService?.id) {
-      setLiveSlots(null);
-      return;
-    }
+    setLiveSlots(null);
+    setAvailabilityError(false);
+    if (!isOpen || !selectedDate || !selectedService?.id) return;
     let isMounted = true;
+    let isFetching = false;
     const effectiveCategory = selectedService?.category;
 
     const fetchLiveSlots = () => {
+      if (isFetching) return;
+      isFetching = true;
       cleanzoApi.availability
         .checkDate(selectedDate, selectedService.id, serviceDuration, [selectedService.id], undefined, effectiveCategory)
         .then((res) => {
           if (!isMounted) return;
-          if (res && Array.isArray(res.slots)) {
-            const formattedSlots = parseLiveSlots(res.slots, serviceDuration);
-            setLiveSlots(formattedSlots);
-          }
+          if (!Array.isArray(res?.slots)) throw new Error('Invalid availability response');
+          setLiveSlots(parseLiveSlots(res.slots, serviceDuration));
+          setAvailabilityError(false);
         })
         .catch(() => {
           if (isMounted) {
             setLiveSlots(null);
+            setAvailabilityError(true);
           }
-        });
+        })
+        .finally(() => { isFetching = false; });
     };
 
     fetchLiveSlots();
@@ -525,7 +533,7 @@ export function QuickBookingBottomSheet({
         } catch {}
       }
     };
-  }, [selectedDate, selectedService?.id, serviceDuration, selectedService?.category]);
+  }, [isOpen, selectedDate, selectedService?.id, serviceDuration, selectedService?.category, availabilityRetry]);
 
   const timeSlots = useMemo(() => (liveSlots ?? []).filter(slot => slot.isAvailable), [liveSlots]);
 
@@ -553,13 +561,15 @@ export function QuickBookingBottomSheet({
   }, [timeSlots, selectedTime]);
 
   const timeButtonLabel = useMemo(() => {
+    if (availabilityError) return isAr ? 'تعذر تحميل المواعيد' : 'Could not load available times';
+    if (liveSlots === null && selectedDate) return isAr ? 'جاري تحميل المواعيد…' : 'Loading available times…';
     if (!selectedSlotObj) {
       return timeSlots.length === 0
         ? (isAr ? 'لا توجد مواعيد متاحة لهذا اليوم' : 'No available slots')
         : (isAr ? 'اختر توقيت الحجز المناسب' : 'Select Time Slot');
     }
     return getSlotDisplayLabel(selectedSlotObj, isAr);
-  }, [selectedSlotObj, timeSlots.length, isAr]);
+  }, [availabilityError, liveSlots, selectedDate, selectedSlotObj, timeSlots.length, isAr]);
 
   // Locations from store
   const { governorates, fetchLocations } = useLocationStore();
@@ -854,37 +864,67 @@ export function QuickBookingBottomSheet({
     }
   };
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const element = viewportRef.current;
+    const viewport = window.visualViewport;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const updateViewport = () => {
+      if (!element || !viewport) return;
+      element.style.height = `${viewport.height}px`;
+      element.style.width = `${viewport.width}px`;
+      element.style.top = `${viewport.offsetTop}px`;
+      element.style.left = `${viewport.offsetLeft}px`;
+    };
+    updateViewport();
+    viewport?.addEventListener('resize', updateViewport);
+    viewport?.addEventListener('scroll', updateViewport);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      viewport?.removeEventListener('resize', updateViewport);
+      viewport?.removeEventListener('scroll', updateViewport);
+    };
+  }, [isOpen]);
 
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end animate-in fade-in duration-200">
+  useEffect(() => {
+    if (isOpen && sheetContentRef.current) sheetContentRef.current.scrollTop = 0;
+  }, [isOpen, step]);
+
+  if (!isOpen || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <div ref={viewportRef} className="fixed left-0 top-0 z-50 flex h-dvh w-full flex-col justify-end animate-in fade-in duration-200">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity"
+        className="absolute inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity"
         onClick={onClose}
       />
 
       {/* Bottom Sheet Modal */}
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="quick-booking-title"
         className={cn(
-          'relative z-10 w-full max-h-[92vh] flex flex-col',
+          'relative z-10 flex min-h-0 w-full max-h-[92%] flex-col overflow-hidden',
           'bg-white dark:bg-[#091120] rounded-t-[32px] shadow-2xl border-t border-slate-200 dark:border-slate-800',
           'animate-in slide-in-from-bottom duration-300'
         )}
       >
         {/* Handle Bar */}
-        <div className="pt-3 pb-1 flex items-center justify-center">
+        <div className="pt-3 pb-1 flex shrink-0 items-center justify-center">
           <div className="w-12 h-1.5 rounded-full bg-slate-300 dark:bg-slate-700" />
         </div>
 
         {/* Sheet Header */}
-        <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
+        <div className="px-5 py-3 border-b border-slate-100 dark:border-slate-800/80 flex shrink-0 items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-xl bg-[#0866C6] text-white flex items-center justify-center shadow-md shadow-[#0866C6]/20">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+              <h2 id="quick-booking-title" className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
                 {step === 4 
                   ? (isAr ? 'تم تأكيد الحجز بنجاح 🎉' : 'Booking Confirmed Successfully 🎉') 
                   : (isAr ? 'حجز فوري مباشر (< 20 ثانية)' : 'Instant Direct Booking (< 20s)')}
@@ -899,15 +939,17 @@ export function QuickBookingBottomSheet({
           </div>
 
           <button
+            type="button"
+            aria-label={isAr ? 'إغلاق الحجز السريع' : 'Close quick booking'}
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800"
+            className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 bg-slate-100 dark:bg-slate-800"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Sheet Content Area (Scrollable) */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div ref={sheetContentRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">
           {/* ===================== STEP 1: CHOOSE SERVICE ===================== */}
           {step === 1 && (
             <div className="space-y-4 animate-in fade-in">
@@ -1241,6 +1283,15 @@ export function QuickBookingBottomSheet({
               </div>
 
               {/* Time Selection Dropdown */}
+              {availabilityError && (
+                <button
+                  type="button"
+                  className="min-h-11 text-xs font-bold text-[#0866C6] underline dark:text-sky-400"
+                  onClick={() => setAvailabilityRetry(value => value + 1)}
+                >
+                  {isAr ? 'إعادة تحميل المواعيد' : 'Retry loading available times'}
+                </button>
+              )}
               <div className={cn("relative space-y-1.5", isTimeOpen ? "z-30" : "z-10")} ref={timeDropdownRef}>
                 <label className="text-xs font-bold text-slate-900 dark:text-white flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
@@ -1702,12 +1753,12 @@ export function QuickBookingBottomSheet({
 
         {/* Sheet Footer Controls (Next / Back Buttons) */}
         {step < 4 && (
-          <div className="p-4 border-t border-slate-100 dark:border-slate-800/80 bg-white/80 dark:bg-[#091120]/80 backdrop-blur-md flex items-center justify-between gap-3 pb-[max(env(safe-area-inset-bottom),16px)]">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-slate-100 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] dark:border-slate-800/80 dark:bg-[#091120]">
             {step > 1 ? (
               <button
                 type="button"
                 onClick={() => setStep((s) => (s - 1) as any)}
-                className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-11 px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 {isAr ? 'السابق' : 'Back'}
               </button>
@@ -1730,7 +1781,7 @@ export function QuickBookingBottomSheet({
                   setStep(2);
                 }}
                 className={cn(
-                  'flex-1 justify-center rounded-xl text-xs font-bold transition-all',
+                  'min-h-11 min-w-0 flex-1 justify-center rounded-xl text-xs font-bold transition-all',
                   !isSelectedServiceValid &&
                     'opacity-40 cursor-not-allowed bg-slate-300 dark:bg-slate-700 text-slate-500'
                 )}
@@ -1753,7 +1804,7 @@ export function QuickBookingBottomSheet({
                   setStep(3);
                 }}
                 className={cn(
-                  'flex-1 justify-center rounded-xl text-xs font-bold transition-all',
+                  'min-h-11 min-w-0 flex-1 justify-center rounded-xl text-xs font-bold transition-all',
                   (!selectedDate || !selectedTime || timeSlots.length === 0) &&
                     'opacity-40 cursor-not-allowed bg-slate-300 dark:bg-slate-700 text-slate-500'
                 )}
@@ -1769,7 +1820,7 @@ export function QuickBookingBottomSheet({
                 size="md"
                 disabled={isSubmitting}
                 onClick={handleConfirmBooking}
-                className="flex-1 justify-center rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 shadow-lg shadow-emerald-600/25 disabled:opacity-50"
+                className="min-h-11 min-w-0 flex-1 justify-center rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 shadow-lg shadow-emerald-600/25 disabled:opacity-50"
               >
                 {isSubmitting ? (
                   <>
@@ -1794,6 +1845,7 @@ export function QuickBookingBottomSheet({
         onClose={() => setIsAuthModalOpen(false)}
         onSuccess={handleAuthSuccess}
       />
-    </div>
+    </div>,
+    document.body
   );
 }

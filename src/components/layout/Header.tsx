@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useLocaleStore } from '@/store/useLocaleStore';
 import { useAuthStore } from '@/store/useAuthStore';
-import { useSettingsStore } from '@/store/useSettingsStore';
+import { usePublicBranding } from '@/components/common/PublicBranding';
 import { useCMSStore } from '@/store/useCMSStore';
 import { useBookingStore } from '@/store/useBookingStore';
 import { ThemeToggle } from './ThemeToggle';
@@ -39,8 +39,7 @@ import { toast } from 'sonner';
 export function Header() {
   const { t, locale, direction } = useLocaleStore();
   const { user, isAuthenticated, logout } = useAuthStore();
-  const branding = useSettingsStore((s) => s.settings.branding);
-  const settingsVersion = useSettingsStore((s) => s.version);
+  const { branding, version: settingsVersion } = usePublicBranding();
   const isSectionVisible = useCMSStore((s) => s.isSectionVisible);
   const sections = useCMSStore((s) => s.sections);
   const fetchPublishedContent = useCMSStore((s) => s.fetchPublishedContent);
@@ -168,7 +167,7 @@ export function Header() {
               className="group flex items-center justify-center py-1 transition-transform duration-200 hover:opacity-95 shrink-0 select-none"
             >
               <div className="relative h-8 sm:h-9 xl:h-10 w-auto flex items-center justify-center shrink-0">
-                {!mounted || settingsVersion === null ? (
+                {settingsVersion === null ? (
                   <div className="h-7 w-20 rounded-lg bg-slate-200/40 dark:bg-slate-800/40 animate-pulse" />
                 ) : branding?.logoUrl ? (
                   <img

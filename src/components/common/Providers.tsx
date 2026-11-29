@@ -11,6 +11,7 @@ import { useCustomerStore } from '@/store/useCustomerStore';
 import { useCustomerNotificationStore } from '@/store/useCustomerNotificationStore';
 import { MaintenanceScreen } from './MaintenanceScreen';
 import { normalizeMediaUrl } from '@/lib/utils';
+import { usePublicBranding } from './PublicBranding';
 
 // Filter out the React 19 "Encountered a script tag" false-positive warning from next-themes
 if (typeof window !== 'undefined') {
@@ -56,6 +57,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const { locale, direction } = useLocaleStore();
   const pathname = usePathname();
   const branding = useSettingsStore((s) => s.settings.branding);
+  const { branding: publicBranding, version: brandingVersion } = usePublicBranding();
   const appearance = useSettingsStore((s) => s.settings.appearance);
   const maintenanceMode = branding?.maintenanceMode;
   const router = useRouter();
@@ -143,8 +145,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
 
   // Dynamic Favicon synchronization
   useEffect(() => {
-    if (typeof document !== 'undefined') {
-      const favUrl = normalizeMediaUrl(branding?.faviconUrl) || '/brand/zo/cleanzo-logo.png';
+    const favUrl = normalizeMediaUrl(publicBranding?.faviconUrl || publicBranding?.logoUrl, brandingVersion);
+    if (favUrl && typeof document !== 'undefined') {
       
       // Update existing icon links in-place to avoid detaching React-managed nodes
       const existingIcons = document.querySelectorAll<HTMLLinkElement>("link[rel*='icon']");
@@ -164,7 +166,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         link.href = favUrl;
       }
     }
-  }, [branding?.faviconUrl]);
+  }, [publicBranding?.faviconUrl, publicBranding?.logoUrl, brandingVersion]);
 
   // Dynamic Font family synchronization
   useEffect(() => {
