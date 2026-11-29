@@ -868,20 +868,22 @@ export function QuickBookingBottomSheet({
     if (!isOpen) return;
     const element = viewportRef.current;
     const viewport = window.visualViewport;
-    const previousOverflow = document.body.style.overflow;
+    const root = document.documentElement;
+    const previousRootOverflow = root.style.overflow;
+    const previousBodyOverflow = document.body.style.overflow;
+    root.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     const updateViewport = () => {
       if (!element || !viewport) return;
       element.style.height = `${viewport.height}px`;
-      element.style.width = `${viewport.width}px`;
       element.style.top = `${viewport.offsetTop}px`;
-      element.style.left = `${viewport.offsetLeft}px`;
     };
     updateViewport();
     viewport?.addEventListener('resize', updateViewport);
     viewport?.addEventListener('scroll', updateViewport);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      root.style.overflow = previousRootOverflow;
+      document.body.style.overflow = previousBodyOverflow;
       viewport?.removeEventListener('resize', updateViewport);
       viewport?.removeEventListener('scroll', updateViewport);
     };
@@ -894,7 +896,7 @@ export function QuickBookingBottomSheet({
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div ref={viewportRef} className="fixed left-0 top-0 z-50 flex h-dvh w-full flex-col justify-end animate-in fade-in duration-200">
+    <div ref={viewportRef} className="fixed inset-x-0 top-0 z-50 flex h-dvh flex-col justify-end animate-in fade-in duration-200">
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity"

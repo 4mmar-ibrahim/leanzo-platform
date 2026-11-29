@@ -19,21 +19,18 @@ import {
 } from 'lucide-react';
 import { useLocaleStore } from '@/store/useLocaleStore';
 import { useBookingStore } from '@/store/useBookingStore';
-import { useCMSStore } from '@/store/useCMSStore';
-import { useSettingsStore } from '@/store/useSettingsStore';
+import { usePublicBranding } from '@/components/common/PublicBranding';
+import type { CMSHeroSection } from '@/types';
 import { useZoStore } from '@/store/useZoStore';
 import { Button } from '@/components/ui/Button';
 import { normalizeMediaUrl } from '@/lib/utils';
 import { resolveActionButtonUrl } from '@/lib/actionButtonUtils';
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
 
-export function HeroSection() {
+export function HeroSection({ heroContent }: { heroContent: CMSHeroSection }) {
   const { locale, direction } = useLocaleStore();
   const { setCategory } = useBookingStore();
-  const heroContent = useCMSStore((s) => s.hero);
-  const hasPublishedHero = useCMSStore((s) => s.hasPublishedHero);
-  const hasPublicSettings = useSettingsStore((s) => s.version !== null);
-  const branding = useSettingsStore((s) => s.settings.branding);
+  const { branding, version } = usePublicBranding();
   const speak = useZoStore((s) => s.speak);
   const heroPlacement = useZoStore((s) => s.settings.pagePlacements?.home_hero);
   const isAr = locale === 'ar';
@@ -78,29 +75,7 @@ export function HeroSection() {
             {/* Powerful Dynamic Headline with Cleanzo Blue Highlight */}
             <div className="space-y-2">
               <h1 className="text-3xl sm:text-5xl lg:text-[56px] font-black text-[#07345C] dark:text-white tracking-tight leading-[1.15]">
-                {isAr ? (
-                  heroContent.headline ? (
-                    heroContent.headline.includes('وبمساحتك') ? (
-                      <>
-                        <span className="text-[#07345C] dark:text-white">{heroContent.headline.replace('وبمساحتك', '').trim()}</span>{' '}
-                        <span className="text-[#0866C6] dark:text-[#38BDF8] block sm:inline">
-                          وبمساحتك
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-[#07345C] dark:text-white">{heroContent.headline}</span>
-                    )
-                  ) : (
-                    <>
-                      <span className="text-[#07345C] dark:text-white">نظافة تليق بسيارتك</span>{' '}
-                      <span className="text-[#0866C6] dark:text-[#38BDF8] block sm:inline">
-                        وبمساحتك
-                      </span>
-                    </>
-                  )
-                ) : (
-                  <span className="text-[#07345C] dark:text-white">{heroContent.headlineEn || 'Cleanliness Befitting Your Car & Space'}</span>
-                )}
+                {isAr ? heroContent.headline : (heroContent.headlineEn || heroContent.headline)}
               </h1>
             </div>
 
@@ -294,7 +269,7 @@ export function HeroSection() {
               <div className="relative h-52 sm:h-80 lg:h-[450px] w-full rounded-2xl sm:rounded-[32px] overflow-hidden bg-slate-900 border-2 border-slate-200 dark:border-[#133B61] shadow-2xl transition-all duration-500 group">
                 
                 {/* Visual Image */}
-                {hasPublishedHero && hasPublicSettings && (
+                {(version !== null || heroContent.carImage || heroContent.homeImage || heroContent.image) && (
                 <img
                   src={
                     activeCategory === 'car'

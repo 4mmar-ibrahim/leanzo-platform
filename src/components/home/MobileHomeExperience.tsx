@@ -37,7 +37,7 @@ import { FloatingBookingButton } from './FloatingBookingButton';
 import { FAQAccordion } from '@/components/faq/FAQAccordion';
 import { BeforeAfterSlider } from '@/components/gallery/BeforeAfterSlider';
 import { useGalleryStore } from '@/store/useGalleryStore';
-import { ServiceCategory } from '@/types';
+import type { CMSHeroSection, ServiceCategory } from '@/types';
 import { useZoStore } from '@/store/useZoStore';
 import { resolveActionButtonUrl } from '@/lib/actionButtonUtils';
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
@@ -93,7 +93,7 @@ function MobileSectionDivider({
   );
 }
 
-export function MobileHomeExperience() {
+export function MobileHomeExperience({ hero }: { hero?: CMSHeroSection }) {
   const router = useRouter();
   const { locale, direction } = useLocaleStore();
   const isAr = locale === 'ar';
@@ -115,9 +115,8 @@ export function MobileHomeExperience() {
   }, [storeOffers]);
 
   const hasLoadedCategories = useServiceStore((state) => state.hasLoadedCategories);
-  const hasPublishedHero = useCMSStore((state) => state.hasPublishedHero);
+  const hasPublishedHero = Boolean(hero);
   const hasPublicSettings = useSettingsStore((state) => state.version !== null);
-  const hero = useCMSStore((s) => s.hero);
   const faqs = useCMSStore((s) => s.faqs);
   const contact = useCMSStore((s) => s.contact);
   const supportWhatsApp = useSupportWhatsApp();
@@ -194,7 +193,7 @@ export function MobileHomeExperience() {
     );
   }
 
-  const showWelcome = mobileSettings?.showWelcomeCard !== false && isSectionVisible('hero');
+  const showWelcome = mobileSettings?.showWelcomeCard !== false;
   const showServices = mobileSettings?.showServices !== false && isSectionVisible('services') && activeCategories.length > 0;
   const showOffers = isSectionVisible('offers') && mobileSettings?.showOffers !== false && activeOffers.length > 0;
   const showGallery = isSectionVisible('gallery') && mobileSettings?.showGallery !== false && !!featuredBeforeAfter;
@@ -206,7 +205,7 @@ export function MobileHomeExperience() {
   return (
     <div suppressHydrationWarning className="w-full max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-3 space-y-5 pb-32">
       {/* ======================= TOP APP HEADER & GREETING ======================= */}
-      {showWelcome && (
+      {showWelcome && hero && (
         <section className="space-y-2">
           <div className="py-2 px-1 text-center flex flex-col items-center justify-center bg-transparent border-0 shadow-none">
             <div className="space-y-2 w-full flex flex-col items-center text-center">
@@ -318,7 +317,7 @@ export function MobileHomeExperience() {
                 const isCar = cat.slug === 'car';
                 const isHome = cat.slug === 'home';
                 const imageSrc =
-                  normalizeMediaUrl(isCar ? hero.carImage : isHome ? hero.homeImage : undefined) ||
+                  normalizeMediaUrl(isCar ? hero?.carImage : isHome ? hero?.homeImage : undefined) ||
                   cat.image ||
                   branding?.heroImages?.[cat.slug as 'car' | 'home'] ||
                   (isCar ? '/brand/zo/cleanzo-van-hero.png' : '');
