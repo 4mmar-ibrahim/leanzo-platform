@@ -191,14 +191,6 @@ export async function getPublicSettings(req: Request, res: Response): Promise<vo
     const version = (settings as any).updatedAt ? new Date((settings as any).updatedAt).getTime() : Date.now();
     // Return public-safe settings (appearance, branding, working hours info, contact, social, mobileExperience)
     const safeBooking = settings.booking ? { ...settings.booking } : {};
-    if (safeBooking.breakStart === '14:00' && safeBooking.breakEnd === '15:00') {
-      delete safeBooking.breakStart;
-      delete safeBooking.breakEnd;
-      SystemSettings.updateOne(
-        { key: 'global_settings' },
-        { $unset: { 'booking.breakStart': '', 'booking.breakEnd': '' }, $set: { 'booking.enableBreak': false } }
-      ).catch(() => {});
-    }
 
     res.setHeader('Cache-Control', 'no-store');
     const authoritativeSocial = await getAuthoritativeSocial(settings.social);
@@ -258,15 +250,6 @@ export async function getAllSettingsAdmin(req: Request, res: Response): Promise<
     }
 
     const safeBookingAdmin = settings.booking ? { ...settings.booking } : {};
-    if (safeBookingAdmin.breakStart === '14:00' && safeBookingAdmin.breakEnd === '15:00') {
-      delete safeBookingAdmin.breakStart;
-      delete safeBookingAdmin.breakEnd;
-      // Proactively clear from MongoDB if still persisted
-      SystemSettings.updateOne(
-        { key: 'global_settings' },
-        { $unset: { 'booking.breakStart': '', 'booking.breakEnd': '' }, $set: { 'booking.enableBreak': false } }
-      ).catch(() => {});
-    }
     const adminSettingsObj = typeof (settings as any).toObject === 'function' ? (settings as any).toObject() : { ...settings };
     adminSettingsObj.booking = safeBookingAdmin;
     adminSettingsObj.social = await getAuthoritativeSocial(settings.social);
@@ -301,6 +284,24 @@ export async function updateSettingsAdmin(req: Request, res: Response): Promise<
 
     let settings = await SystemSettings.findOne({ key: 'global_settings' });
 
+    if (updates.booking && ['enableBreak', 'breakStart', 'breakEnd', 'workingHoursStart', 'workingHoursEnd']
+      .some((key) => Object.prototype.hasOwnProperty.call(updates.booking, key))) {
+      const booking = { ...settings?.booking, ...updates.booking };
+      const isTime = (value: unknown): value is string =>
+        typeof value === 'string' && /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
+      const workingStart = booking.workingHoursStart ?? '09:00';
+      const workingEnd = booking.workingHoursEnd ?? '22:00';
+
+      if (booking.enableBreak === true && (
+        !isTime(booking.breakStart) || !isTime(booking.breakEnd) ||
+        booking.breakStart >= booking.breakEnd ||
+        booking.breakStart < workingStart || booking.breakEnd > workingEnd
+      )) {
+        sendError(res, 'حدد بداية ونهاية الاستراحة بالترتيب داخل ساعات العمل', 400, 'INVALID_BOOKING_BREAK');
+        return;
+      }
+    }
+
     if (!settings) {
       settings = await SystemSettings.create({ key: 'global_settings', ...updates });
     } else {
@@ -310,25 +311,14 @@ export async function updateSettingsAdmin(req: Request, res: Response): Promise<
       }
       if (updates.booking) {
         settings.booking = { ...settings.booking, ...updates.booking };
-        if (Object.keys(updates.booking).some(key => key !== 'stepGuide')) {
-          if (updates.booking.breakStart === undefined || updates.booking.breakStart === null) {
-            delete (settings.booking as any).breakStart;
-          }
-          if (updates.booking.breakEnd === undefined || updates.booking.breakEnd === null) {
-            delete (settings.booking as any).breakEnd;
-          }
+        if (['workingHoursStart', 'workingHoursEnd', 'workingDays']
+          .some((key) => updates.booking[key] !== undefined)) {
           // Dynamically keep contact workingHours synchronized with booking settings
           const derived = formatWorkingHoursText(
             settings.booking.workingHoursStart || '09:00',
             settings.booking.workingHoursEnd || '22:00',
             settings.booking.workingDays
           );
-          (settings as any).contact = {
-            ...((settings as any).contact || {}),
-            workingHours: derived.workingHours,
-            workingHoursEn: derived.workingHoursEn,
-          };
-          settings.markModified('contact');
           try {
             await CMSContent.updateMany({}, {
               $set: {

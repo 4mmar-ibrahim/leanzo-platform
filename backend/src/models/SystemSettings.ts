@@ -14,6 +14,7 @@ export interface ISystemSettings extends RepositoryRecord {
     workingDays: number[];
     workingHoursStart: string; // "09:00"
     workingHoursEnd: string;   // "22:00"
+    enableBreak?: boolean;
     breakStart?: string;
     breakEnd?: string;
     slotDuration: number;      // 60 minutes

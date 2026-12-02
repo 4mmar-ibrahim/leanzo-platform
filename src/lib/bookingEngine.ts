@@ -678,10 +678,9 @@ export function getTimeSlotsForDate(
     return [];
   }
 
-  const isBreakExplicitlyEnabled = Boolean(settings?.enableBreak);
-  const isLegacyBreak = settings?.breakStart === '14:00' && settings?.breakEnd === '15:00';
-  const effectiveBreakStart = isBreakExplicitlyEnabled && !isLegacyBreak ? settings?.breakStart : undefined;
-  const effectiveBreakEnd = isBreakExplicitlyEnabled && !isLegacyBreak ? settings?.breakEnd : undefined;
+  const isBreakExplicitlyEnabled = settings?.enableBreak === true;
+  const effectiveBreakStart = isBreakExplicitlyEnabled ? settings?.breakStart : undefined;
+  const effectiveBreakEnd = isBreakExplicitlyEnabled ? settings?.breakEnd : undefined;
   const breakStartMin = effectiveBreakStart ? timeStringToMinutes(effectiveBreakStart) : null;
   const breakEndMin = effectiveBreakEnd ? timeStringToMinutes(effectiveBreakEnd) : null;
 

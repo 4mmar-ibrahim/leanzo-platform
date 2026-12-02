@@ -15,7 +15,6 @@ const dayNames = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأر�
 export default function AdminBookingSettingsPage() {
   const [mounted, setMounted] = useState(false);
   const booking = useSettingsStore((s) => s.settings.booking);
-  const updateBooking = useSettingsStore((s) => s.updateBooking);
   const addHoliday = useSettingsStore((s) => s.addHoliday);
   const removeHoliday = useSettingsStore((s) => s.removeHoliday);
   const toggleBlockedDate = useSettingsStore((s) => s.toggleBlockedDate);
@@ -74,8 +73,7 @@ export default function AdminBookingSettingsPage() {
       setMinNoticeHours((booking.minNoticeHours !== undefined ? booking.minNoticeHours : 0).toString());
       setSameDayBooking(booking.sameDayBooking ?? true);
       setWorkingDays(booking.workingDays || [0, 1, 2, 3, 4, 5, 6]);
-      const hasBreak = Boolean(booking.breakStart && booking.breakEnd && !(booking.breakStart === '14:00' && booking.breakEnd === '15:00'));
-      setEnableBreak(hasBreak);
+      setEnableBreak(booking.enableBreak === true);
       setBreakStart(booking.breakStart || '14:00');
       setBreakEnd(booking.breakEnd || '15:00');
     }
@@ -103,10 +101,19 @@ export default function AdminBookingSettingsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
-
     const normStart = normalizeTimeString(workingHoursStart);
     const normEnd = normalizeTimeString(workingHoursEnd);
+    const normBreakStart = breakStart.trim() ? normalizeTimeString(breakStart) : '';
+    const normBreakEnd = breakEnd.trim() ? normalizeTimeString(breakEnd) : '';
+    const timePattern = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+    if (enableBreak && (
+      !timePattern.test(normBreakStart) || !timePattern.test(normBreakEnd) ||
+      normBreakStart >= normBreakEnd || normBreakStart < normStart || normBreakEnd > normEnd
+    )) {
+      toast.error('حدد بداية ونهاية الاستراحة بالترتيب داخل ساعات العمل');
+      return;
+    }
+    setSaving(true);
     setWorkingHoursStart(normStart);
     setWorkingHoursEnd(normEnd);
 
@@ -120,14 +127,13 @@ export default function AdminBookingSettingsPage() {
       minNoticeHours: Number(minNoticeHours) >= 0 ? Number(minNoticeHours) : 0,
       sameDayBooking,
       workingDays,
-      breakStart: enableBreak ? normalizeTimeString(breakStart) : undefined,
-      breakEnd: enableBreak ? normalizeTimeString(breakEnd) : undefined,
+      enableBreak,
+      ...(enableBreak ? { breakStart: normBreakStart, breakEnd: normBreakEnd } : {}),
       holidays: booking.holidays || [],
       blockedDates: booking.blockedDates || [],
     };
 
-    updateBooking(updatedBooking);
-    const success = await saveSettingsToDatabase({ booking: updatedBooking as any });
+    const success = await saveSettingsToDatabase({ booking: updatedBooking });
     setSaving(false);
 
     if (success) {
@@ -284,7 +290,7 @@ export default function AdminBookingSettingsPage() {
             <div className="flex items-center justify-between mb-2">
               <div>
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-200">استراحة العمل اليومية (اختياري)</span>
-                <p className="text-[11px] text-slate-400">عند تفعيلها، يتم حجب المواعيد في فترة الاستراحة. اتركها معطلة لتظل كافة المواعيد (بما فيها من 2 إلى 3) متاحة.</p>
+                <p className="text-[11px] text-slate-400">عند تفعيلها، يتم حجب المواعيد في فترة الاستراحة. عند تعطيلها، تصبح الفترة متاحة حسب الحجوزات الحالية.</p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
                 <input
@@ -305,7 +311,7 @@ export default function AdminBookingSettingsPage() {
                     type="text"
                     value={breakStart}
                     onChange={(e) => setBreakStart(e.target.value)}
-                    onBlur={() => setBreakStart(normalizeTimeString(breakStart))}
+                    dir="ltr"
                     placeholder="14:00"
                     className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
                   />
@@ -316,7 +322,7 @@ export default function AdminBookingSettingsPage() {
                     type="text"
                     value={breakEnd}
                     onChange={(e) => setBreakEnd(e.target.value)}
-                    onBlur={() => setBreakEnd(normalizeTimeString(breakEnd))}
+                    dir="ltr"
                     placeholder="15:00"
                     className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
                   />

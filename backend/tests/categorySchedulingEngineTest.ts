@@ -500,6 +500,65 @@ async function runCategorySchedulingEngineTests() {
     const adminHeaders = { Authorization: `Bearer ${adminToken}` };
     const adminConflict = await request('/admin/create', { ...bookingPayload, serviceId: tireWash.id }, adminHeaders);
     assert(adminConflict.status === 409, 'Admin and guest bookings share the same schedule');
+    const regressionDay = new Date(futureWednesday);
+    regressionDay.setUTCDate(regressionDay.getUTCDate() + 7);
+    const regressionDate = regressionDay.toISOString().slice(0, 10);
+    const bookingIds: string[] = [];
+    const settingsRequest = async (path: string, booking?: object) => {
+      const response = await fetch(`${baseUrl}/api/settings/${path}`, {
+        method: booking ? 'PUT' : 'GET',
+        headers: { 'Content-Type': 'application/json', ...adminHeaders },
+        body: booking ? JSON.stringify({ booking }) : undefined,
+      });
+      return { status: response.status, json: await response.json() as any };
+    };
+    const originalBreak = (await settingsRequest('admin')).json.data.booking ?? {};
+    const customer = await prisma.user.create({
+      data: { name: 'عميل حجز إداري', phone: '01544445556', password: randomUUID() },
+    });
+    try {
+      const createForCustomer = async (time: string) => {
+        const result = await request('/admin/create', {
+          ...bookingPayload, date: regressionDate, serviceId: carPolish.id,
+          time, customerId: customer.id, guestName: customer.name, guestPhone: customer.phone,
+        }, adminHeaders);
+        if (result.status === 201) bookingIds.push(result.json.data.id);
+        return result;
+      };
+      const previous = await createForCustomer('12:00');
+      assert(previous.status === 201 && previous.json.data.scheduledEnd === '12:45',
+        'Admin books a 45-minute service ending at 12:45 for a customer');
+      assert((await createForCustomer('12:44')).status === 409, 'Admin cannot overlap a booking by one minute');
+      const adjacent = await createForCustomer('12:45 – 13:30');
+      assert(adjacent.status === 201 && adjacent.json.data.scheduledEnd === '13:30',
+        'Admin can book 12:45–13:30 exactly at the previous booking end');
+
+      const enabled = await settingsRequest('admin', {
+        ...originalBreak, enableBreak: true, breakStart: '14:00', breakEnd: '15:00',
+      });
+      assert(enabled.status === 200 && enabled.json.data.booking.enableBreak === true,
+        'Admin can enable the 14:00–15:00 work break');
+      const invalidBreak = await settingsRequest('admin', { breakStart: '15:00', breakEnd: '14:00' });
+      assert(invalidBreak.status === 400, 'An inverted work break is rejected');
+      await settingsRequest('admin', { sameDayBooking: originalBreak.sameDayBooking ?? true });
+      for (const path of ['public', 'admin']) {
+        const saved = (await settingsRequest(path)).json.data.booking;
+        assert(saved.enableBreak === true && saved.breakStart === '14:00' && saved.breakEnd === '15:00',
+          `The ${path} settings read preserves the enabled break after a partial update`);
+      }
+      assert((await createForCustomer('14:00')).status === 409, 'Admin booking is blocked during the enabled break');
+      assert((await settingsRequest('admin', { enableBreak: false })).status === 200, 'Admin can disable the work break');
+      assert((await createForCustomer('14:00')).status === 201, 'Disabling the break makes the time bookable again');
+    } finally {
+      await settingsRequest('admin', {
+        enableBreak: originalBreak.enableBreak ?? false,
+        breakStart: originalBreak.breakStart ?? null,
+        breakEnd: originalBreak.breakEnd ?? null,
+      });
+      await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
+      await prisma.user.delete({ where: { id: customer.id } });
+    }
+
     const invalid = await request('', { ...bookingPayload, time: '15:75' });
     assert(invalid.status === 422, 'Invalid clock time is rejected by reservation rules');
     const plan = await prisma.subscriptionPlan.upsert({

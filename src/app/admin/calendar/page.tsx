@@ -57,16 +57,24 @@ const ARABIC_WEEKDAYS = [
 ];
 
 function formatYYYYMMDD(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
+  const year = d.getUTCFullYear();
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+function getCairoToday(): Date {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: 'numeric', day: 'numeric',
+  }).formatToParts(new Date());
+  const value = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find(part => part.type === type)?.value);
+  // UTC fields represent Cairo calendar dates so navigation is independent of the browser timezone.
+  return new Date(Date.UTC(value('year'), value('month') - 1, value('day')));
 }
 
 export default function AdminCalendarPage() {
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
-  // Default to October 2026 (or current date in 2026)
-  const [currentDate, setCurrentDate] = useState<Date>(new Date(2026, 9, 3)); // 03 October 2026
+  const [currentDate, setCurrentDate] = useState(getCairoToday);
   const [selectedBooking, setSelectedBooking] = useState<Order | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -110,19 +118,19 @@ export default function AdminCalendarPage() {
   }, [fetchCalendarOrders]);
 
   // Current year & month values
-  const currentYear = currentDate.getFullYear();
-  const currentMonthIndex = currentDate.getMonth(); // 0-11
+  const currentYear = currentDate.getUTCFullYear();
+  const currentMonthIndex = currentDate.getUTCMonth(); // 0-11
   const currentDateStr = formatYYYYMMDD(currentDate);
 
   // Navigation handlers
   const handlePrev = () => {
     const next = new Date(currentDate);
     if (viewMode === 'month') {
-      next.setMonth(next.getMonth() - 1);
+      next.setUTCMonth(next.getUTCMonth() - 1, 1);
     } else if (viewMode === 'week') {
-      next.setDate(next.getDate() - 7);
+      next.setUTCDate(next.getUTCDate() - 7);
     } else {
-      next.setDate(next.getDate() - 1);
+      next.setUTCDate(next.getUTCDate() - 1);
     }
     setCurrentDate(next);
   };
@@ -130,23 +138,17 @@ export default function AdminCalendarPage() {
   const handleNext = () => {
     const next = new Date(currentDate);
     if (viewMode === 'month') {
-      next.setMonth(next.getMonth() + 1);
+      next.setUTCMonth(next.getUTCMonth() + 1, 1);
     } else if (viewMode === 'week') {
-      next.setDate(next.getDate() + 7);
+      next.setUTCDate(next.getUTCDate() + 7);
     } else {
-      next.setDate(next.getDate() + 1);
+      next.setUTCDate(next.getUTCDate() + 1);
     }
     setCurrentDate(next);
   };
 
   const handleToday = () => {
-    setCurrentDate(new Date(2026, 9, 3)); // Match current operational year/month (October 2026)
-  };
-
-  const handleQuickMonthSelect = (monthIdx: number) => {
-    const next = new Date(currentDate);
-    next.setMonth(monthIdx);
-    setCurrentDate(next);
+    setCurrentDate(getCairoToday());
   };
 
   // Status visual mapping
@@ -214,13 +216,13 @@ export default function AdminCalendarPage() {
   const monthGridDays = useMemo(() => {
     const year = currentYear;
     const month = currentMonthIndex;
-    const firstDay = new Date(year, month, 1);
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const firstDay = new Date(Date.UTC(year, month, 1));
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
     // Saturday is day 0 in our Arab week grid (JS: Sun=0, Mon=1... Sat=6)
-    const startWeekdayOffset = (firstDay.getDay() + 1) % 7;
+    const startWeekdayOffset = (firstDay.getUTCDay() + 1) % 7;
 
     // Previous month padding
-    const prevMonthDaysCount = new Date(year, month, 0).getDate();
+    const prevMonthDaysCount = new Date(Date.UTC(year, month, 0)).getUTCDate();
     const cells: Array<{
       dayNum: number;
       dateStr: string;
@@ -230,7 +232,7 @@ export default function AdminCalendarPage() {
 
     for (let i = startWeekdayOffset - 1; i >= 0; i--) {
       const dNum = prevMonthDaysCount - i;
-      const prevDate = new Date(year, month - 1, dNum);
+      const prevDate = new Date(Date.UTC(year, month - 1, dNum));
       const dStr = formatYYYYMMDD(prevDate);
       const dayOrders = filteredOrders.filter((o) => (o.date || '').slice(0, 10) === dStr);
       cells.push({
@@ -243,7 +245,7 @@ export default function AdminCalendarPage() {
 
     // Current month days
     for (let dNum = 1; dNum <= daysInMonth; dNum++) {
-      const d = new Date(year, month, dNum);
+      const d = new Date(Date.UTC(year, month, dNum));
       const dStr = formatYYYYMMDD(d);
       const dayOrders = filteredOrders.filter((o) => (o.date || '').slice(0, 10) === dStr);
       cells.push({
@@ -257,7 +259,7 @@ export default function AdminCalendarPage() {
     // Trailing next month padding to reach full rows of 7
     const remaining = (7 - (cells.length % 7)) % 7;
     for (let dNum = 1; dNum <= remaining; dNum++) {
-      const nextDate = new Date(year, month + 1, dNum);
+      const nextDate = new Date(Date.UTC(year, month + 1, dNum));
       const dStr = formatYYYYMMDD(nextDate);
       const dayOrders = filteredOrders.filter((o) => (o.date || '').slice(0, 10) === dStr);
       cells.push({
@@ -273,22 +275,22 @@ export default function AdminCalendarPage() {
 
   // Calendar Week Grid Calculation (Saturday to Friday)
   const weekDays = useMemo(() => {
-    const jsDay = currentDate.getDay();
+    const jsDay = currentDate.getUTCDay();
     const daysSinceSat = (jsDay + 1) % 7;
     const startOfWeek = new Date(currentDate);
-    startOfWeek.setDate(currentDate.getDate() - daysSinceSat);
-    startOfWeek.setHours(0, 0, 0, 0);
+    startOfWeek.setUTCDate(currentDate.getUTCDate() - daysSinceSat);
+    startOfWeek.setUTCHours(0, 0, 0, 0);
 
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date(startOfWeek);
-      d.setDate(startOfWeek.getDate() + i);
+      d.setUTCDate(startOfWeek.getUTCDate() + i);
       const dStr = formatYYYYMMDD(d);
       const dayOrders = filteredOrders
         .filter((o) => (o.date || '').slice(0, 10) === dStr)
         .sort((a, b) => (a.scheduledStart || a.time || '').localeCompare(b.scheduledStart || b.time || ''));
       return {
         date: d,
-        dayNum: d.getDate(),
+        dayNum: d.getUTCDate(),
         dateStr: dStr,
         weekdayName: ARABIC_WEEKDAYS[i],
         orders: dayOrders,
@@ -328,15 +330,15 @@ export default function AdminCalendarPage() {
     if (viewMode === 'week') {
       const first = weekDays[0];
       const last = weekDays[6];
-      if (first.date.getMonth() === last.date.getMonth()) {
-        return `${first.dayNum} – ${last.dayNum} ${ARABIC_MONTHS[first.date.getMonth()]} ${currentYear}`;
+      if (first.date.getUTCMonth() === last.date.getUTCMonth()) {
+        return `${first.dayNum} – ${last.dayNum} ${ARABIC_MONTHS[first.date.getUTCMonth()]} ${currentYear}`;
       }
-      return `${first.dayNum} ${ARABIC_MONTHS[first.date.getMonth()]} – ${last.dayNum} ${ARABIC_MONTHS[last.date.getMonth()]} ${currentYear}`;
+      return `${first.dayNum} ${ARABIC_MONTHS[first.date.getUTCMonth()]} – ${last.dayNum} ${ARABIC_MONTHS[last.date.getUTCMonth()]} ${currentYear}`;
     }
     // Day view
-    const jsDay = currentDate.getDay();
+    const jsDay = currentDate.getUTCDay();
     const dayName = ARABIC_WEEKDAYS[(jsDay + 1) % 7];
-    return `${dayName}، ${currentDate.getDate()} ${ARABIC_MONTHS[currentMonthIndex]} ${currentYear}`;
+    return `${dayName}، ${currentDate.getUTCDate()} ${ARABIC_MONTHS[currentMonthIndex]} ${currentYear}`;
   };
 
   return (
@@ -397,41 +399,24 @@ export default function AdminCalendarPage() {
             </button>
           </div>
 
-          {/* Quick Month Jump Chips */}
           <div className="hidden sm:flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-[11px] font-bold">
-            <button
-              onClick={() => handleQuickMonthSelect(8)}
-              className={cn(
-                'px-2 py-1 rounded-lg transition-colors',
-                currentMonthIndex === 8 && currentYear === 2026
-                  ? 'bg-sky-500 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-sky-500'
-              )}
-            >
-              سبتمبر
-            </button>
-            <button
-              onClick={() => handleQuickMonthSelect(9)}
-              className={cn(
-                'px-2 py-1 rounded-lg transition-colors',
-                currentMonthIndex === 9 && currentYear === 2026
-                  ? 'bg-sky-500 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-sky-500'
-              )}
-            >
-              أكتوبر
-            </button>
-            <button
-              onClick={() => handleQuickMonthSelect(10)}
-              className={cn(
-                'px-2 py-1 rounded-lg transition-colors',
-                currentMonthIndex === 10 && currentYear === 2026
-                  ? 'bg-sky-500 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-sky-500'
-              )}
-            >
-              نوفمبر
-            </button>
+            {[-1, 0, 1].map(offset => {
+              const month = new Date(Date.UTC(currentYear, currentMonthIndex + offset, 1));
+              return (
+                <button
+                  key={offset}
+                  type="button"
+                  aria-pressed={offset === 0}
+                  onClick={() => { if (offset !== 0) setCurrentDate(month); }}
+                  className={cn(
+                    'px-2 py-1 rounded-lg transition-colors',
+                    offset === 0 ? 'bg-sky-500 text-white shadow-xs' : 'text-slate-600 dark:text-slate-300 hover:text-sky-500'
+                  )}
+                >
+                  {ARABIC_MONTHS[month.getUTCMonth()]}
+                </button>
+              );
+            })}
           </div>
 
           {/* Category Filter Selector */}
@@ -544,7 +529,7 @@ export default function AdminCalendarPage() {
                   key={`${day.dateStr}-${idx}`}
                   onClick={() => {
                     const [y, m, d] = day.dateStr.split('-').map(Number);
-                    setCurrentDate(new Date(y, m - 1, d));
+                    setCurrentDate(new Date(Date.UTC(y, m - 1, d)));
                   }}
                   className={cn(
                     'min-h-[110px] sm:min-h-[130px] p-2 sm:p-2.5 transition-colors flex flex-col justify-between cursor-pointer',
@@ -638,7 +623,7 @@ export default function AdminCalendarPage() {
                     {wd.dayNum}
                   </p>
                   <span className="text-[10px] font-medium text-slate-400 block mt-0.5">
-                    {ARABIC_MONTHS[wd.date.getMonth()]}
+                    {ARABIC_MONTHS[wd.date.getUTCMonth()]}
                   </span>
                 </div>
               );
@@ -747,7 +732,7 @@ export default function AdminCalendarPage() {
                 onClick={handleToday}
                 className="px-3.5 py-1.5 rounded-xl bg-sky-500 text-white text-xs font-bold shadow-xs hover:bg-sky-600 transition-colors"
               >
-                الانتقال لليوم (3 أكتوبر 2026)
+                الانتقال لليوم
               </button>
             </div>
           ) : (
