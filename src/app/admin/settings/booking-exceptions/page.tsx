@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
+import { AlertCircle, ArrowRight, Calendar, CalendarOff, CheckCircle2, Clock, Eye, Pencil, Plus, Save, Trash2 } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/lib/api';
 import { useAdminStore } from '@/store/useAdminStore';
 
@@ -21,8 +23,11 @@ const endpoint = '/settings/admin/booking-exceptions';
 const auth = { isAdmin: true };
 const scopes = { all: 'كل الأقسام', car: 'السيارات', home: 'المنازل' };
 const modes = { closed: 'إغلاق اليوم بالكامل', blocked: 'حجب فترة', hours: 'تقصير ساعات العمل' };
-const input = 'min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm';
-const action = 'min-h-11 rounded-lg border border-border px-3 text-sm font-semibold disabled:opacity-50';
+const card = 'rounded-3xl border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900';
+const input = 'min-h-11 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-white';
+const field = 'grid min-w-0 gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300';
+const touch = 'min-h-11';
+const labelDate = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeZone: 'UTC' });
 
 function newRule(): Rule {
   return { id: '', date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date()), scope: 'all', mode: 'closed' };
@@ -34,7 +39,8 @@ export default function BookingExceptionsPage() {
   const [draft, setDraft] = useState(newRule);
   const [affected, setAffected] = useState<Affected[] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [working, setWorking] = useState(false);
+  const [pendingAction, setPendingAction] = useState<'preview' | 'save' | 'delete' | null>(null);
+  const working = pendingAction !== null;
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -62,7 +68,7 @@ export default function BookingExceptionsPage() {
     if (working) return;
     const preview = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'preview';
     if (!preview && !canEdit) return;
-    setWorking(true);
+    setPendingAction(preview ? 'preview' : 'save');
     try {
       if (preview) {
         const { data } = await apiPost<{ affected: Affected[] }>(`${endpoint}/preview`, draft, auth);
@@ -80,13 +86,13 @@ export default function BookingExceptionsPage() {
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : 'تعذر تنفيذ العملية');
     } finally {
-      setWorking(false);
+      setPendingAction(null);
     }
   }
 
   async function remove(rule: Rule) {
     if (working || !canEdit || !window.confirm(`حذف استثناء يوم ${rule.date}؟ ستُعاد الإتاحة حسب جدول العمل والاستثناءات الأخرى.`)) return;
-    setWorking(true);
+    setPendingAction('delete');
     try {
       await apiDelete(`${endpoint}/${rule.id}`, auth);
       setRules(current => current.filter(item => item.id !== rule.id));
@@ -96,92 +102,165 @@ export default function BookingExceptionsPage() {
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : 'تعذر حذف الاستثناء');
     } finally {
-      setWorking(false);
+      setPendingAction(null);
     }
   }
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 pb-16">
-      <header>
-        <Link href="/admin/settings/booking" className="text-sm font-semibold text-primary">قواعد الحجز والمواعيد</Link>
-        <h1 className="mt-2 text-2xl font-black">استثناءات جدول الحجز</h1>
-        <p className="mt-1 text-sm text-muted-foreground">حدد تاريخًا وفترة بتوقيت القاهرة. الاستثناء يمنع الحجوزات الجديدة ويُبقي الحجوزات القائمة.</p>
+      <header className="space-y-2">
+        <Link href="/admin/settings/booking"
+          className="inline-flex min-h-11 items-center gap-2 text-xs font-bold text-slate-500 hover:text-sky-600 dark:text-slate-400 dark:hover:text-sky-400">
+          <ArrowRight className="size-4" aria-hidden="true" />
+          العودة لقواعد الحجز والمواعيد
+        </Link>
+        <h1 className="text-xl font-black text-slate-900 sm:text-2xl dark:text-white">استثناءات جدول الحجز</h1>
+        <p className="max-w-2xl text-xs leading-relaxed text-slate-500 sm:text-sm dark:text-slate-400">
+          اقفل يوم أو فترة بتوقيت القاهرة. الحجوزات القائمة بتفضل محفوظة.
+        </p>
       </header>
-      <form onSubmit={submit} className="space-y-4 rounded-2xl border border-border bg-card p-4">
-        <fieldset disabled={working} className="grid gap-3 sm:grid-cols-3">
-          <label className="grid gap-1 text-sm">التاريخ
-            <input className={input} type="date" dir="ltr" min={newRule().date} value={draft.date} required onChange={event => change({ date: event.target.value })} />
-          </label>
-          <label className="grid gap-1 text-sm">القسم
-            <select className={input} value={draft.scope} onChange={event => change({ scope: event.target.value as Rule['scope'] })}>
-              {Object.entries(scopes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1 text-sm">نوع الاستثناء
-            <select className={input} value={draft.mode} onChange={event => change({ mode: event.target.value as Rule['mode'] })}>
-              {Object.entries(modes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          {draft.mode !== 'closed' && <>
-            <label className="grid gap-1 text-sm">{draft.mode === 'hours' ? 'بداية العمل' : 'بداية الحجب'}
-              <input className={input} type="time" dir="ltr" required value={draft.start ?? ''} onChange={event => change({ start: event.target.value })} />
-            </label>
-            <label className="grid gap-1 text-sm">{draft.mode === 'hours' ? 'نهاية العمل' : 'نهاية الحجب'}
-              {draft.end === '24:00'
-                ? <span className="flex min-h-11 items-center">منتصف الليل</span>
-                : <input className={input} type="time" dir="ltr" required value={draft.end ?? ''} onChange={event => change({ end: event.target.value })} />}
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm sm:self-end">
-              <input type="checkbox" checked={draft.end === '24:00'} onChange={event => change({ end: event.target.checked ? '24:00' : '' })} />
-              النهاية عند منتصف الليل
-            </label>
-          </>}
-        </fieldset>
-        <div className="flex flex-wrap gap-2">
-          <button type="submit" value="preview" disabled={working} className={action}>معاينة الحجوزات المتأثرة</button>
-          {canEdit && <button type="submit" value="save" disabled={working} className={`${action} bg-primary text-primary-foreground`}>{draft.id ? 'حفظ التعديل' : 'حفظ الاستثناء'}</button>}
-          {draft.id && <button type="button" disabled={working} className={action} onClick={() => { setDraft(newRule()); setAffected(null); }}>استثناء جديد</button>}
+
+      <form id="exception-form" onSubmit={submit} className={`${card} overflow-hidden`} aria-busy={working}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-4 sm:px-5 dark:border-slate-800">
+          <div className="flex items-center gap-3">
+            <span className="grid size-10 place-items-center rounded-2xl bg-sky-500/10 text-sky-700 dark:text-sky-400">
+              <Calendar className="size-5" aria-hidden="true" />
+            </span>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">{draft.id ? 'تعديل الاستثناء' : 'إضافة استثناء'}</h2>
+          </div>
+          {draft.id && (
+            <Button type="button" variant="outline" size="sm" className={touch} disabled={working}
+              onClick={() => { setDraft(newRule()); setAffected(null); }}>
+              <Plus className="size-4" aria-hidden="true" /> استثناء جديد
+            </Button>
+          )}
         </div>
-        {affected && (
-          <section aria-live="polite" className="rounded-xl border border-border p-3 text-sm">
-            {affected.length ? (
-              <>
-                <p className="font-semibold">تنبيه. {affected.length} حجز أو زيارة داخل الفترة المتأثرة، وستظل قائمة.</p>
-                <ul className="mt-2 space-y-1">
-                  {affected.map(row => (
-                    <li key={row.id}>
-                      <Link className="text-primary underline" href={row.subscriptionId ? `/admin/subscriptions/${row.subscriptionId}` : `/admin/orders/${row.id}`}>
-                        {row.id}
-                      </Link>{' '}
-                      <bdi dir="ltr">{row.date} {row.start}–{row.end}</bdi>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            ) : <p>لا توجد حجوزات قائمة متأثرة بهذا الاستثناء.</p>}
-          </section>
-        )}
+
+        <div className="space-y-4 p-4 sm:p-5">
+          <fieldset disabled={working} className="grid min-w-0 gap-4 sm:grid-cols-3">
+            <label className={field}>التاريخ
+              <input className={input} type="date" dir="ltr" min={newRule().date} value={draft.date} required onChange={event => change({ date: event.target.value })} />
+            </label>
+            <label className={field}>القسم
+              <select className={input} value={draft.scope} onChange={event => change({ scope: event.target.value as Rule['scope'] })}>
+                {Object.entries(scopes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+            <label className={field}>نوع الاستثناء
+              <select className={input} value={draft.mode} onChange={event => change({ mode: event.target.value as Rule['mode'] })}>
+                {Object.entries(modes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select>
+            </label>
+          </fieldset>
+
+          {draft.mode !== 'closed' && (
+            <fieldset disabled={working} className="grid min-w-0 gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 sm:grid-cols-3 dark:border-slate-700 dark:bg-slate-800/40">
+              <label className={field}>{draft.mode === 'hours' ? 'بداية العمل' : 'بداية الحجب'}
+                <input className={input} type="time" dir="ltr" required value={draft.start ?? ''} onChange={event => change({ start: event.target.value })} />
+              </label>
+              <label className={field}>{draft.mode === 'hours' ? 'نهاية العمل' : 'نهاية الحجب'}
+                {draft.end === '24:00'
+                  ? <span className={`${input} flex items-center`}>منتصف الليل</span>
+                  : <input className={input} type="time" dir="ltr" required value={draft.end ?? ''} onChange={event => change({ end: event.target.value })} />}
+              </label>
+              <label className="flex min-h-11 items-center gap-2 text-xs font-semibold text-slate-700 sm:self-end dark:text-slate-300">
+                <input type="checkbox" className="size-4 accent-sky-600" checked={draft.end === '24:00'}
+                  onChange={event => change({ end: event.target.checked ? '24:00' : '' })} />
+                النهاية عند منتصف الليل
+              </label>
+            </fieldset>
+          )}
+
+          {affected && (
+            <section aria-live="polite" className={affected.length
+              ? 'rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200'
+              : 'rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200'}>
+              {affected.length ? (
+                <>
+                  <p className="flex items-start gap-2 font-bold">
+                    <AlertCircle className="size-4 shrink-0" aria-hidden="true" />
+                    الحجوزات والزيارات المتأثرة ({affected.length}) هتفضل قائمة.
+                  </p>
+                  <ul className="mt-2 divide-y divide-amber-200/70 dark:divide-amber-500/25">
+                    {affected.map(row => (
+                      <li key={row.id} className="flex flex-wrap items-center justify-between gap-x-4 py-1">
+                        <Link className="inline-flex min-h-11 items-center font-bold underline underline-offset-2"
+                          href={row.subscriptionId ? `/admin/subscriptions/${row.subscriptionId}` : `/admin/orders/${row.id}`}>
+                          <bdi dir="ltr">{row.id}</bdi>
+                        </Link>
+                        <bdi dir="ltr" className="font-mono">{row.date} {row.start}–{row.end}</bdi>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className="flex items-center gap-2 font-semibold">
+                  <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" /> لا توجد حجوزات قائمة متأثرة بهذا الاستثناء.
+                </p>
+              )}
+            </section>
+          )}
+        </div>
+
+        <div className="grid gap-2 border-t border-slate-100 bg-slate-50/60 px-4 py-4 sm:flex sm:flex-wrap sm:px-5 dark:border-slate-800 dark:bg-slate-800/35">
+          <Button type="submit" value="preview" variant="outline" className={touch} isLoading={pendingAction === 'preview'} disabled={working}>
+            {pendingAction !== 'preview' && <Eye className="size-4" aria-hidden="true" />}
+            معاينة الحجوزات المتأثرة
+          </Button>
+          {canEdit && (
+            <Button type="submit" value="save" className={touch} isLoading={pendingAction === 'save'} disabled={working}>
+              {pendingAction !== 'save' && <Save className="size-4" aria-hidden="true" />}
+              {draft.id ? 'حفظ التعديل' : 'حفظ الاستثناء'}
+            </Button>
+          )}
+        </div>
       </form>
 
-      <section aria-labelledby="exceptions-heading" className="space-y-3 rounded-2xl border border-border bg-card p-4">
-        <h2 id="exceptions-heading" className="font-bold">الاستثناءات المحفوظة</h2>
-        {loading ? <div aria-label="جاري التحميل" className="h-14 animate-pulse rounded-lg bg-muted" /> : error ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3">
-            {error} <button type="button" className={action} onClick={load}>إعادة المحاولة</button>
+      <section aria-labelledby="exceptions-heading" className={`${card} overflow-hidden`} aria-busy={loading}>
+        <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-4 sm:px-5 dark:border-slate-800">
+          <span className="grid size-10 place-items-center rounded-2xl bg-sky-500/10 text-sky-700 dark:text-sky-400">
+            <CalendarOff className="size-5" aria-hidden="true" />
+          </span>
+          <h2 id="exceptions-heading" className="text-sm font-bold text-slate-900 dark:text-white">الاستثناءات المحفوظة</h2>
+        </div>
+        {loading ? (
+          <div role="status" aria-label="جاري تحميل الاستثناءات" className="space-y-3 p-5">
+            <div className="h-12 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+            <div className="h-12 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
           </div>
-        ) : !rules.length ? <p className="text-sm text-muted-foreground">لا توجد استثناءات محفوظة.</p> : (
-          <ul className="divide-y divide-border">
+        ) : error ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 p-5 text-sm text-rose-700 dark:text-rose-300">
+            <span className="inline-flex items-center gap-2"><AlertCircle className="size-4" aria-hidden="true" />{error}</span>
+            <Button type="button" variant="outline" size="sm" className={touch} onClick={load}>إعادة المحاولة</Button>
+          </div>
+        ) : !rules.length ? (
+          <p className="px-5 py-8 text-center text-sm text-slate-500 dark:text-slate-400">لا توجد استثناءات محفوظة.</p>
+        ) : (
+          <ul className="divide-y divide-slate-100 dark:divide-slate-800">
             {rules.map(rule => (
-              <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                  <bdi dir="ltr" className="font-semibold">{rule.date}</bdi>
-                  <span>{scopes[rule.scope]} · {modes[rule.mode]}</span>
-                  {rule.start && <bdi dir="ltr">{rule.start}–{rule.end}</bdi>}
+              <li key={rule.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+                <div className="min-w-0 space-y-1.5">
+                  <time dateTime={rule.date} className="block text-sm font-bold text-slate-900 dark:text-white">
+                    {labelDate.format(new Date(`${rule.date}T00:00:00Z`))}
+                  </time>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                    <span className="rounded-lg bg-sky-500/10 px-2 py-1 font-bold text-sky-700 dark:text-sky-300">{modes[rule.mode]}</span>
+                    <span>{scopes[rule.scope]}</span>
+                    {rule.start && <span className="inline-flex items-center gap-1"><Clock className="size-3.5" aria-hidden="true" /><bdi dir="ltr" className="font-mono">{rule.start}–{rule.end}</bdi></span>}
+                  </div>
                 </div>
-                {canEdit && <div className="flex gap-2">
-                  <button type="button" className={action} disabled={working || rule.date < newRule().date} onClick={() => { setDraft(rule); setAffected(null); }}>تعديل</button>
-                  <button type="button" className={`${action} text-rose-600`} disabled={working} onClick={() => remove(rule)}>حذف</button>
-                </div>}
+                {canEdit && (
+                  <div className="flex gap-2">
+                    <Button type="button" variant="outline" size="sm" className={touch} disabled={working || rule.date < newRule().date}
+                      onClick={() => { setDraft(rule); setAffected(null); document.getElementById('exception-form')?.scrollIntoView({ block: 'start' }); }}>
+                      <Pencil className="size-3.5" aria-hidden="true" /> تعديل
+                    </Button>
+                    <Button type="button" variant="ghost" size="sm" className={`${touch} text-rose-700 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/10`}
+                      disabled={working} onClick={() => remove(rule)}>
+                      <Trash2 className="size-3.5" aria-hidden="true" /> حذف
+                    </Button>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
