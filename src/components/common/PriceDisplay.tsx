@@ -33,7 +33,7 @@ export function PriceDisplay({ price, originalPrice, size = 'md', className }: P
     : 0;
 
   return (
-    <div className={cn('flex items-baseline gap-2 flex-wrap', className)}>
+    <span className={cn('flex items-baseline gap-2 flex-wrap', className)}>
       <span className={cn('text-[#0866C6] dark:text-[#2581DE] tracking-tight', sizeClasses[size])}>
         {isAr ? formatPrice(price, activeCurrency) : formatPriceEn(price, activeCurrency)}
       </span>
@@ -49,6 +49,6 @@ export function PriceDisplay({ price, originalPrice, size = 'md', className }: P
           -{discount}%
         </span>
       )}
-    </div>
+    </span>
   );
 }

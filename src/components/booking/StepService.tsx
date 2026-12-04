@@ -198,16 +198,6 @@ export function StepService() {
     });
   }, [storeServices, category, categories, activeCategories, isAr]);
 
-  const handleCardToggle = (srv: Service) => {
-    toggleService(srv);
-    // If selecting and this service has packages or addons, open modal immediately
-    if (!isServiceSelected(srv.id)) {
-      if ((srv.packages && srv.packages.length > 0) || (srv.addons && srv.addons.length > 0)) {
-        setModalService(srv);
-      }
-    }
-  };
-
   const itemizedList = mounted ? getItemizedServicesList() : [];
 
   return (
@@ -466,14 +456,17 @@ export function StepService() {
                   }`}
                 >
                   {/* Card Main Body */}
-                  <div
-                    onClick={() => handleCardToggle(srv)}
-                    className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between gap-2 cursor-pointer text-center"
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    aria-label={isAr ? srv.title : (srv.titleEn || autoTranslate(srv.title, 'en'))}
+                    onClick={() => toggleService(srv)}
+                    className="flex min-h-11 flex-1 cursor-pointer flex-col justify-between gap-2 rounded-xl p-2.5 text-center focus-visible:outline-2 focus-visible:outline-[#0866C6] sm:p-3.5"
                   >
-                    <div className="flex flex-col items-center text-center">
+                    <span className="flex flex-col items-center text-center">
                       {/* Top Row: Checkbox + Popular badge */}
-                      <div className="w-full flex items-center justify-between gap-1 pb-1">
-                        <div
+                      <span className="w-full flex items-center justify-between gap-1 pb-1">
+                        <span
                           className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-all ${
                             isSelected
                               ? 'border-[#0866C6] bg-[#0866C6] text-white shadow-2xs'
@@ -481,43 +474,43 @@ export function StepService() {
                           }`}
                         >
                           {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                        </div>
+                        </span>
 
                         {srv.popular && (
                           <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500 text-white shrink-0">
                             {isAr ? 'الأكثر طلباً' : 'Popular'}
                           </span>
                         )}
-                      </div>
+                      </span>
 
                       {/* Service Title */}
-                      <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white line-clamp-2 leading-snug pt-0.5 break-words text-center w-full">
+                      <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white line-clamp-2 leading-snug pt-0.5 break-words text-center w-full">
                         {isAr ? srv.title : (srv.titleEn || autoTranslate(srv.title, 'en'))}
-                      </h4>
+                      </span>
 
                       {/* Duration (Total: Service + Travel Time) */}
-                      <div className="flex items-center justify-center gap-1 text-[10px] text-slate-400 pt-1 w-full">
+                      <span className="flex items-center justify-center gap-1 text-[10px] text-slate-400 pt-1 w-full">
                         <Clock className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                         <span className="truncate">{formatDuration(getServiceTotalMinutes(srv), isAr)}</span>
-                      </div>
+                      </span>
 
                       {/* Short Description */}
-                      <p className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 pt-1 leading-tight text-center w-full">
+                      <span className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 pt-1 leading-tight text-center w-full">
                         {isAr ? srv.shortDescription : (srv.shortDescriptionEn || autoTranslate(srv.shortDescription, 'en'))}
-                      </p>
-                    </div>
+                      </span>
+                    </span>
 
                     {/* Bottom: Price + Selection Action */}
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5 w-full">
-                      <div className="flex items-center justify-center">
+                    <span className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5 w-full">
+                      <span className="flex items-center justify-center">
                         <PriceDisplay
                           price={Number(srv.price) || 0}
                           originalPrice={srv.originalPrice && srv.originalPrice > srv.price ? srv.originalPrice : undefined}
                           size="sm"
                         />
-                      </div>
+                      </span>
 
-                      <div
+                      <span
                         className={`text-[10px] sm:text-[11px] font-bold py-1 px-1.5 rounded-lg text-center transition-colors w-full ${
                           isSelected
                             ? 'bg-[#0866C6] text-white shadow-2xs'
@@ -525,9 +518,9 @@ export function StepService() {
                         }`}
                       >
                         {isSelected ? (isAr ? 'مختارة ✓' : 'Selected ✓') : (isAr ? 'انقر للاختيار' : 'Select')}
-                      </div>
-                    </div>
-                  </div>
+                      </span>
+                    </span>
+                  </button>
 
                   {/* Prominent Button for Packages and Addons */}
                   {(hasPackages || hasAddons) && (

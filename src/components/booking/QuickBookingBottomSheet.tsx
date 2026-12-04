@@ -9,7 +9,6 @@ import {
   Car,
   Home,
   Calendar,
-  Plus,
   Clock,
   MapPin,
   Phone,
@@ -37,7 +36,8 @@ import { useBookingStore } from '@/store/useBookingStore';
 import { getUpcomingBookingDates, BookingSlot, isSameTime } from '@/lib/bookingEngine';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { formatTimeTo12Hour } from '@/lib/timeUtils';
-import { Service, ServiceCategory, Address, ServicePackage, ServiceAddon } from '@/types';
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { Service, ServiceCategory, Address, ServicePackage, ServiceAddon, Order } from '@/types';
 import { Button } from '@/components/ui/Button';
 import { AuthModalPrompt } from '@/components/booking/AuthModalPrompt';
 import { cn, formatDuration, getServiceTotalMinutes } from '@/lib/utils';
@@ -139,6 +139,19 @@ function getSlotDisplayLabel(slot: BookingSlot, isAr: boolean): string {
   return formatTimeTo12Hour(isAr ? (slot.label || slot.time) : (slot.labelEn || slot.time), { locale: isAr ? 'ar' : 'en' });
 }
 
+type ConfirmedServiceLine = {
+  serviceId: string;
+  title: string;
+  titleEn?: string;
+  duration: number;
+  itemTotal: number;
+  packageSnapshot?: { name: string; nameEn?: string };
+  addons?: Array<{ id: string; name: string; nameEn?: string; price: number }>;
+};
+
+type QuickServiceSelection = { service: Service; package: ServicePackage | null; addons: ServiceAddon[] };
+const newSelection = (service: Service): QuickServiceSelection => ({ service, package: null, addons: [] });
+
 interface QuickBookingBottomSheetProps {
   isOpen: boolean;
   onClose: () => void;
@@ -177,7 +190,7 @@ export function QuickBookingBottomSheet({
   }, [categories]);
 
   const availableServices = useMemo(() => {
-    return (storeServices || []).filter((s) => s.available !== false && !(s as any).isArchived);
+    return (storeServices || []).filter((s) => s.available !== false && !(s as any).isArchived && (s as any).active !== false);
   }, [storeServices]);
 
   const addOrder = useOrderStore((s) => s.addOrder);
@@ -190,9 +203,22 @@ export function QuickBookingBottomSheet({
   // Form selections
   const [category, setCategory] = useState<ServiceCategory>(initialCategory);
   const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
-  const [selectedService, setSelectedService] = useState<Service | null>(null);
-  const [selectedPkg, setSelectedPkg] = useState<ServicePackage | null>(null);
-  const [selectedAddonsList, setSelectedAddonsList] = useState<ServiceAddon[]>([]);
+  const [selectedItems, setSelectedItems] = useState<QuickServiceSelection[]>([]);
+  const selectedService = selectedItems[0]?.service;
+  const initialSelectionResolved = useRef(false);
+
+  const toggleService = (service: Service) => {
+    initialSelectionResolved.current = true;
+    setSelectedItems(current => current.some(item => item.service.id === service.id)
+      ? current.filter(item => item.service.id !== service.id)
+      : [...current, newSelection(service)]);
+    setSelectedTime('');
+  };
+
+  const updateItem = (serviceId: string, update: (item: QuickServiceSelection) => QuickServiceSelection) => {
+    setSelectedItems(current => current.map(item => item.service.id === serviceId ? update(item) : item));
+    setSelectedTime('');
+  };
 
   // Address & Contact info
   const prevIsOpenRef = useRef(false);
@@ -208,7 +234,9 @@ export function QuickBookingBottomSheet({
   const [customerName, setCustomerName] = useState(user?.name || '');
   const [customerPhone, setCustomerPhone] = useState(user?.phone || '');
   const [notes, setNotes] = useState('');
-  const [confirmedOrderId, setConfirmedOrderId] = useState<string>('');
+  const [confirmedBooking, setConfirmedBooking] = useState<Order | null>(null);
+  const confirmedOrderId = confirmedBooking?.id;
+  const confirmedSnapshot = confirmedBooking?.serviceSnapshot as (Service & { services?: ConfirmedServiceLine[] }) | undefined;
   const [nameError, setNameError] = useState<string | null>(null);
   const [nameTouched, setNameTouched] = useState<boolean>(false);
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -234,20 +262,12 @@ export function QuickBookingBottomSheet({
         setCategory((activeCategories[0].slug || activeCategories[0].id) as ServiceCategory);
       }
 
-      if (initialServiceId && availableServices.length > 0) {
-        const found = availableServices.find((s) => s.id === initialServiceId);
-        if (found) {
-          setSelectedService(found);
-          setCategory(found.category);
-        } else {
-          setSelectedService(null);
-        }
-      } else {
-        setSelectedService(null);
-      }
+      const initial = availableServices.find(service => service.id === initialServiceId);
+      initialSelectionResolved.current = !initialServiceId || Boolean(initial);
+      setSelectedItems(initial ? [newSelection(initial)] : []);
+      if (initial) setCategory(initial.category);
+      setConfirmedBooking(null);
 
-      setSelectedPkg(null);
-      setSelectedAddonsList([]);
       setSelectedTime('');
       setIsDateOpen(false);
       setIsTimeOpen(false);
@@ -292,19 +312,14 @@ export function QuickBookingBottomSheet({
   }, [isOpen, initialCategory, initialServiceId, activeCategories, availableServices, user]);
 
   useEffect(() => {
-    if (isOpen && initialServiceId && !selectedService && availableServices.length > 0) {
-      const found = availableServices.find((s) => s.id === initialServiceId);
-      if (found) {
-        setSelectedService(found);
-        setCategory(found.category);
-      }
+    if (!isOpen || !initialServiceId || initialSelectionResolved.current) return;
+    const initial = availableServices.find(service => service.id === initialServiceId);
+    if (initial) {
+      initialSelectionResolved.current = true;
+      setSelectedItems([newSelection(initial)]);
+      setCategory(initial.category);
     }
-  }, [isOpen, availableServices, initialServiceId, selectedService]);
-
-  useEffect(() => {
-    setSelectedPkg(null);
-    setSelectedAddonsList([]);
-  }, [selectedService]);
+  }, [isOpen, availableServices, initialServiceId]);
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value;
@@ -373,43 +388,28 @@ export function QuickBookingBottomSheet({
     setPhoneError(val.isValid ? null : val.message || (isAr ? 'رقم الهاتف غير صحيح.' : 'Invalid phone number.'));
   };
 
-  const quickPricing = useMemo(() => {
-    if (!selectedService) {
-      return {
-        baseOriginalPrice: 0,
-        catalogDiscount: 0,
-        catalogDiscountPercent: 0,
-        baseSellingPrice: 0,
-        addonsTotal: 0,
-        subtotal: 0,
-        totalDiscount: 0,
-        finalPrice: 0,
-      };
-    }
-    return calculateItemizedPricing({
-      service: {
-        id: selectedService.id,
-        price: Number(selectedService.price) || 0,
-      },
-      selectedPackage: selectedPkg
-        ? {
-            id: selectedPkg.id,
-            name: selectedPkg.name,
-            price: Number(selectedPkg.price) || 0,
-            originalPrice: selectedPkg.originalPrice,
-          }
-        : null,
-      addons: selectedAddonsList.map((a) => ({
-        id: a.id,
-        name: a.name,
-        price: Number(a.price) || 0,
-      })),
+  const quickLines = useMemo(() => selectedItems.map(item => {
+    const pricing = calculateItemizedPricing({
+      service: { id: item.service.id, price: Number(item.service.price) || 0,
+        originalPrice: item.service.originalPrice, discount: item.service.discount },
+      selectedPackage: item.package,
+      addons: item.addons,
       coupon: null,
       serviceFee: 0,
     });
-  }, [selectedService, selectedPkg, selectedAddonsList]);
-
-  const quickTotalPrice = quickPricing.finalPrice;
+    const duration = (item.package ? Number(item.package.durationMinutes) || 45 :
+      Number(item.service.serviceDurationMinutes || item.service.duration) || 45) +
+      item.addons.reduce((minutes, addon) => minutes + (Number(addon.durationMinutes) || 0), 0);
+    return { ...item, pricing, duration };
+  }), [selectedItems]);
+  const quickTotalPrice = quickLines.reduce((sum, item) => sum + item.pricing.finalPrice, 0);
+  const catalogDiscount = quickLines.reduce((sum, item) => sum + item.pricing.catalogDiscount, 0);
+  const serviceSelection = useMemo(() => selectedItems.map(item => ({
+    serviceId: item.service.id, packageId: item.package?.id, addonIds: item.addons.map(addon => addon.id),
+  })), [selectedItems]);
+  const serviceIds = useMemo(() => serviceSelection.map(item => item.serviceId), [serviceSelection]);
+  const selectedCategories = useMemo(() => selectedItems.map(item => item.service.category), [selectedItems]);
+  const serviceNames = quickLines.map(({ service }) => isAr ? service.title : service.titleEn || service.title).join(' + ');
 
   const bookingSettings = useSettingsStore((s) => s.settings.booking);
   const fetchPublicSettings = useSettingsStore((s) => s.fetchPublicSettings);
@@ -419,8 +419,8 @@ export function QuickBookingBottomSheet({
   }, [fetchPublicSettings]);
 
   const dateOptions = useMemo(() => {
-    return getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings, [selectedService?.category]);
-  }, [bookingSettings, selectedService?.category]);
+    return getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings, selectedCategories);
+  }, [bookingSettings, selectedCategories]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -466,18 +466,10 @@ export function QuickBookingBottomSheet({
   const [availabilityError, setAvailabilityError] = useState(false);
   const [availabilityRetry, setAvailabilityRetry] = useState(0);
 
-  const serviceDuration = useMemo(() => {
-    if (!selectedService) return 45;
-    const baseDur = selectedPkg
-      ? Number(selectedPkg.durationMinutes) || 45
-      : Number(selectedService.serviceDurationMinutes || selectedService.duration) || 45;
-    const addonsDur = selectedAddonsList.reduce(
-      (sum, a) => sum + (Number(a.durationMinutes) || 0),
-      0
-    );
-    const travelDur = Number(selectedService.travelTimeMinutes || 0);
-    return baseDur + addonsDur + travelDur;
-  }, [selectedService, selectedPkg, selectedAddonsList]);
+  const serviceDuration = quickLines.length
+    ? quickLines.reduce((sum, item) => sum + item.duration, 0) +
+      Math.max(0, ...quickLines.map(item => Number(item.service.travelTimeMinutes) || 0))
+    : 45;
 
   useEffect(() => {
     setLiveSlots(null);
@@ -491,7 +483,7 @@ export function QuickBookingBottomSheet({
       if (isFetching) return;
       isFetching = true;
       cleanzoApi.availability
-        .checkDate(selectedDate, selectedService.id, serviceDuration, [selectedService.id], undefined, effectiveCategory)
+        .checkDate(selectedDate, selectedService.id, serviceDuration, serviceIds, undefined, effectiveCategory, undefined, serviceSelection)
         .then((res) => {
           if (!isMounted) return;
           if (!Array.isArray(res?.slots)) throw new Error('Invalid availability response');
@@ -538,7 +530,7 @@ export function QuickBookingBottomSheet({
         } catch {}
       }
     };
-  }, [isOpen, selectedDate, selectedService?.id, serviceDuration, selectedService?.category, availabilityRetry]);
+  }, [isOpen, selectedDate, selectedService?.id, serviceDuration, selectedService?.category, serviceIds, serviceSelection, availabilityRetry]);
 
   const timeSlots = useMemo(() => (liveSlots ?? []).filter(slot => slot.isAvailable), [liveSlots]);
 
@@ -671,10 +663,8 @@ export function QuickBookingBottomSheet({
     });
   }, [availableServices, category, categories, activeCategories, isAr]);
 
-  const isSelectedServiceValid = useMemo(() => {
-    if (!selectedService) return false;
-    return filteredServices.some((s) => s.id === selectedService.id);
-  }, [selectedService, filteredServices]);
+  const isSelectedServiceValid = selectedItems.length > 0 &&
+    selectedItems.every(item => availableServices.some(service => service.id === item.service.id));
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -683,7 +673,7 @@ export function QuickBookingBottomSheet({
     if (!selectedDate || !selectedService?.id) return;
     const effectiveCategory = selectedService?.category;
     cleanzoApi.availability
-      .checkDate(selectedDate, selectedService.id, serviceDuration, [selectedService.id], undefined, effectiveCategory)
+      .checkDate(selectedDate, selectedService.id, serviceDuration, serviceIds, undefined, effectiveCategory, undefined, serviceSelection)
       .then((res) => {
         if (res && Array.isArray(res.slots)) {
           const formattedSlots = parseLiveSlots(res.slots, serviceDuration);
@@ -709,9 +699,7 @@ export function QuickBookingBottomSheet({
       // Send booking to backend API (authoritative server-side validation + category-based slot blocking)
       const createdBooking = await cleanzoApi.bookings.create({
         serviceId: selectedService.id,
-        services: [{ serviceId: selectedService.id, packageId: selectedPkg?.id, addonIds: selectedAddonsList.map((a) => a.id) }],
-        packageId: selectedPkg?.id,
-        addonIds: selectedAddonsList.map((a) => a.id),
+        services: serviceSelection,
         category: selectedService.category,
         date: selectedDate,
         time: selectedTime,
@@ -758,7 +746,7 @@ export function QuickBookingBottomSheet({
         }
       }
 
-      setConfirmedOrderId(createdBooking.id);
+      setConfirmedBooking(createdBooking);
       setStep(4);
       toast.success(isAr ? `تم تسجيل طلبك بنجاح برقم #${createdBooking.id}` : `Booking created successfully #${createdBooking.id}`);
     } catch (err: any) {
@@ -772,7 +760,7 @@ export function QuickBookingBottomSheet({
   const handleConfirmBooking = async () => {
     if (isSubmitting) return;
     if (!selectedService || !isSelectedServiceValid) {
-      toast.error(isAr ? 'يرجى اختيار الخدمة المطابقة للقسم المحدد' : 'Please select a valid service for this category');
+      toast.error(isAr ? 'يرجى اختيار خدمة متاحة واحدة على الأقل' : 'Select at least one available service');
       return;
     }
 
@@ -898,17 +886,6 @@ export function QuickBookingBottomSheet({
     if (isOpen && sheetContentRef.current) sheetContentRef.current.scrollTop = 0;
   }, [isOpen, step]);
 
-  const addMoreServices = () => {
-    if (!selectedService) return;
-    const booking = useBookingStore.getState();
-    booking.startNewBooking(selectedService.category);
-    booking.addService(selectedService);
-    booking.selectPackageForService(selectedService.id, selectedPkg);
-    selectedAddonsList.forEach(addon => booking.toggleAddonForService(selectedService.id, addon));
-    onClose();
-    router.push('/booking?step=1');
-  };
-
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
@@ -951,7 +928,7 @@ export function QuickBookingBottomSheet({
                 {step === 1 && (isAr ? 'الخطوة 1: اختر الخدمة' : 'Step 1: Choose Service')}
                 {step === 2 && (isAr ? 'الخطوة 2: حدد التاريخ والوقت' : 'Step 2: Select Date & Time')}
                 {step === 3 && (isAr ? 'الخطوة 3: بيانات الموقع والتأكيد' : 'Step 3: Location & Confirmation')}
-                {step === 4 && (isAr ? `رقم الطلب #${confirmedOrderId}` : `Order ID #${confirmedOrderId}`)}
+                {step === 4 && confirmedBooking && (isAr ? `رقم الطلب #${confirmedOrderId}` : `Order ID #${confirmedOrderId}`)}
               </p>
             </div>
           </div>
@@ -995,10 +972,7 @@ export function QuickBookingBottomSheet({
                         type="button"
                         onClick={() => {
                           setCategory((cat.slug || cat.id) as ServiceCategory);
-                          setSelectedService(null);
                           setExpandedServiceId(null);
-                          setSelectedPkg(null);
-                          setSelectedAddonsList([]);
                         }}
                         className={cn(
                           'flex-1 min-w-[110px] py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer whitespace-nowrap',
@@ -1015,6 +989,28 @@ export function QuickBookingBottomSheet({
                 </div>
               )}
 
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                {isAr ? 'علّم على كل الخدمات اللي عايزها في نفس الحجز.' : 'Select all the services you want in this booking.'}
+              </p>
+
+              {selectedItems.length > 0 && (
+                <div className="space-y-1.5 rounded-2xl border border-[#DDE7EC] bg-[#EAF8FC] p-2.5 dark:border-[#133B61] dark:bg-[#082845]">
+                  <p className="text-xs font-bold text-[#0866C6] dark:text-sky-300" role="status">
+                    {isAr ? `الخدمات المختارة (${selectedItems.length})` : `Selected services (${selectedItems.length})`}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedItems.map(({ service }) => (
+                      <button type="button" key={service.id} onClick={() => toggleService(service)}
+                        aria-label={isAr ? `إزالة ${service.title}` : `Remove ${service.titleEn || service.title}`}
+                        className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-xl bg-white px-2 text-xs font-semibold text-[#07345C] dark:bg-slate-900 dark:text-slate-200">
+                        <span className="min-w-0 break-words">{isAr ? service.title : service.titleEn || service.title}</span>
+                        <X className="size-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Service Cards List */}
               <div className="space-y-2.5">
                 {filteredServices.length === 0 && (
@@ -1023,7 +1019,7 @@ export function QuickBookingBottomSheet({
                   </div>
                 )}
                 {filteredServices.map((svc) => {
-                  const isSelected = selectedService?.id === svc.id;
+                  const isSelected = selectedItems.some(item => item.service.id === svc.id);
                   const expanded = expandedServiceId === svc.id;
                   const detailId = `quick-booking-service-${svc.id}`;
                   const serviceTitle = isAr ? svc.title : (svc.titleEn || autoTranslate(svc.title, 'en') || svc.title);
@@ -1047,7 +1043,8 @@ export function QuickBookingBottomSheet({
                       <button
                         type="button"
                         aria-pressed={isSelected}
-                        onClick={() => setSelectedService(svc)}
+                        aria-label={serviceTitle}
+                        onClick={() => toggleService(svc)}
                         className="flex w-full min-w-0 items-center justify-between gap-2 rounded-2xl p-3 text-start focus-visible:outline-2 focus-visible:outline-[#0866C6] sm:gap-3 sm:p-3.5"
                       >
                         <span className="flex items-center gap-3 min-w-0 flex-1">
@@ -1089,7 +1086,7 @@ export function QuickBookingBottomSheet({
                           </span>
                           <span
                             className={cn(
-                              'w-5 h-5 rounded-full border-2 inline-flex items-center justify-center mt-1 transition-colors',
+                              'w-5 h-5 rounded-md border-2 inline-flex items-center justify-center mt-1 transition-colors',
                               isSelected
                                 ? 'border-sky-500 bg-sky-500 text-white'
                                 : 'border-slate-300 dark:border-slate-600'
@@ -1142,117 +1139,121 @@ export function QuickBookingBottomSheet({
                 })}
               </div>
 
-              {selectedService && (
-                <Button type="button" variant="outline" className="min-h-11 w-full" onClick={addMoreServices}>
-                  <Plus className="size-4" aria-hidden="true" />
-                  {isAr ? 'أضف خدمة أخرى لنفس الحجز' : 'Add another service to this booking'}
-                </Button>
-              )}
-
-              {/* Package Selection */}
-              {selectedService && Array.isArray(selectedService.packages) && selectedService.packages.filter((p) => p && p.active !== false).length > 0 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800 dark:text-white block">
-                      {isAr ? 'الباقات البديلة (اختياري):' : 'Alternative Packages (Optional):'}
-                    </span>
-                    <span className="text-[10px] text-slate-400">
-                      {isAr ? 'تستبدل السعر الأساسي' : 'Replaces base price'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {/* Option 0: Base Service (No Package) */}
-                    <div
-                      onClick={() => setSelectedPkg(null)}
-                      className={cn(
-                        'p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between transition-all',
-                        selectedPkg === null
-                          ? 'bg-sky-500/10 border-sky-500 text-sky-900 dark:text-sky-200 font-bold shadow-xs'
-                          : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                      )}
-                    >
-                      <div className="flex items-center gap-2">
-                        <div className={cn('w-3.5 h-3.5 rounded-full border flex items-center justify-center', selectedPkg === null ? 'border-sky-500 bg-sky-500' : 'border-slate-400')}>
-                          {selectedPkg === null && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+              {selectedItems.map(({ service: selectedService, package: selectedPkg, addons: selectedAddonsList }) => {
+                if (!selectedService.packages?.some(pkg => pkg.active !== false) &&
+                    !selectedService.addons?.some(addon => addon.active !== false)) return null;
+                return (
+                  <section key={selectedService.id} className="space-y-2 rounded-2xl border border-slate-200 px-3 pb-3 pt-2 dark:border-slate-800">
+                    <h4 className="text-sm font-bold text-[#07345C] dark:text-white">
+                      {isAr ? selectedService.title : selectedService.titleEn || selectedService.title}
+                    </h4>
+                    {/* Package Selection */}
+                    {selectedService && Array.isArray(selectedService.packages) && selectedService.packages.filter((p) => p && p.active !== false).length > 0 && (
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-800 dark:text-white block">
+                            {isAr ? 'الباقات البديلة (اختياري):' : 'Alternative Packages (Optional):'}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {isAr ? 'تستبدل السعر الأساسي' : 'Replaces base price'}
+                          </span>
                         </div>
-                        <div className="flex flex-col">
-                           <span>{isAr ? 'بدون باقة (الخدمة الأساسية)' : 'Without Package (Base Service)'}</span>
-                          <span className="text-[10px] text-slate-400 font-normal">{isAr ? 'الافتراضي' : 'Default'}</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {/* Option 0: Base Service (No Package) */}
+                          <div
+                            onClick={() => updateItem(selectedService.id, item => ({ ...item, package: null }))}
+                            className={cn(
+                              'p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between transition-all',
+                              selectedPkg === null
+                                ? 'bg-sky-500/10 border-sky-500 text-sky-900 dark:text-sky-200 font-bold shadow-xs'
+                                : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                            )}
+                          >
+                            <div className="flex items-center gap-2">
+                              <div className={cn('w-3.5 h-3.5 rounded-full border flex items-center justify-center', selectedPkg === null ? 'border-sky-500 bg-sky-500' : 'border-slate-400')}>
+                                {selectedPkg === null && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                              </div>
+                              <div className="flex flex-col">
+                                 <span>{isAr ? 'بدون باقة (الخدمة الأساسية)' : 'Without Package (Base Service)'}</span>
+                                <span className="text-[10px] text-slate-400 font-normal">{isAr ? 'الافتراضي' : 'Default'}</span>
+                              </div>
+                            </div>
+                            <span className="font-mono">{selectedService.price} {isAr ? 'ج.م' : 'EGP'}</span>
+                          </div>
+
+                          {(selectedService.packages || []).filter((p) => p && p.active !== false).map((pkg) => {
+                            const isChosen = selectedPkg?.id === pkg.id;
+                            return (
+                              <div
+                                key={pkg.id}
+                                onClick={() => updateItem(selectedService.id, item => ({ ...item, package: isChosen ? null : pkg }))}
+                                className={cn(
+                                  'p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between transition-all',
+                                  isChosen
+                                    ? 'bg-sky-500/10 border-sky-500 text-sky-900 dark:text-sky-200 font-bold shadow-xs'
+                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300'
+                                )}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <div className={cn('w-3.5 h-3.5 rounded-full border flex items-center justify-center', isChosen ? 'border-sky-500 bg-sky-500' : 'border-slate-400')}>
+                                    {isChosen && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                                  </div>
+                                  <div className="flex flex-col">
+                                    <span>{isAr ? pkg.name : (pkg.nameEn || autoTranslate(pkg.name, 'en') || pkg.name)}</span>
+                                    <span className="text-[10px] text-slate-400 font-normal">
+                                      {formatDuration(
+                                        (Number(pkg.durationMinutes) || 45) + Number(selectedService.travelTimeMinutes || 0),
+                                        isAr
+                                      )}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span className="font-mono">{pkg.price} {isAr ? 'ج.م' : 'EGP'}</span>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                      <span className="font-mono">{selectedService.price} {isAr ? 'ج.م' : 'EGP'}</span>
-                    </div>
+                    )}
 
-                    {(selectedService.packages || []).filter((p) => p && p.active !== false).map((pkg) => {
-                      const isChosen = selectedPkg?.id === pkg.id;
-                      return (
-                        <div
-                          key={pkg.id}
-                          onClick={() => setSelectedPkg(isChosen ? null : pkg)}
-                          className={cn(
-                            'p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between transition-all',
-                            isChosen
-                              ? 'bg-sky-500/10 border-sky-500 text-sky-900 dark:text-sky-200 font-bold shadow-xs'
-                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300'
-                          )}
-                        >
-                          <div className="flex items-center gap-2">
-                            <div className={cn('w-3.5 h-3.5 rounded-full border flex items-center justify-center', isChosen ? 'border-sky-500 bg-sky-500' : 'border-slate-400')}>
-                              {isChosen && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                            </div>
-                            <div className="flex flex-col">
-                              <span>{isAr ? pkg.name : (pkg.nameEn || autoTranslate(pkg.name, 'en') || pkg.name)}</span>
-                              <span className="text-[10px] text-slate-400 font-normal">
-                                {formatDuration(
-                                  (Number(pkg.durationMinutes) || 45) + Number(selectedService.travelTimeMinutes || 0),
-                                  isAr
+                    {/* Add-ons Selection */}
+                    {selectedService && Array.isArray(selectedService.addons) && selectedService.addons.filter((a) => a && a.active !== false).length > 0 && (
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                        <span className="text-xs font-bold text-slate-800 dark:text-white block">{isAr ? 'إضافات اختيارية:' : 'Optional Add-ons:'}</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(selectedService.addons || []).filter((a) => a && a.active !== false).map((addon) => {
+                            const isAdded = selectedAddonsList.some((a) => a.id === addon.id);
+                            return (
+                              <div
+                                key={addon.id}
+                                onClick={() =>
+                                  updateItem(selectedService.id, item => ({
+                                    ...item, addons: isAdded ? item.addons.filter(a => a.id !== addon.id) : [...item.addons, addon],
+                                  }))
+                                }
+                                className={cn(
+                                  'p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between',
+                                  isAdded
+                                    ? 'bg-amber-500/10 border-amber-500 text-amber-900 dark:text-amber-200 font-bold'
+                                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800'
                                 )}
-                              </span>
-                            </div>
-                          </div>
-                          <span className="font-mono">{pkg.price} {isAr ? 'ج.م' : 'EGP'}</span>
+                              >
+                                <div className="flex items-center gap-2">
+                                  <div className={cn('w-3.5 h-3.5 rounded-sm border flex items-center justify-center', isAdded ? 'border-amber-500 bg-amber-500 text-white' : 'border-slate-400')}>
+                                    {isAdded && <CheckCircle2 className="w-2.5 h-2.5" />}
+                                  </div>
+                                  <span>{isAr ? addon.name : (addon.nameEn || autoTranslate(addon.name, 'en') || addon.name)}</span>
+                                </div>
+                                <span className="font-mono">+{addon.price} {isAr ? 'ج.م' : 'EGP'}</span>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Add-ons Selection */}
-              {selectedService && Array.isArray(selectedService.addons) && selectedService.addons.filter((a) => a && a.active !== false).length > 0 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <span className="text-xs font-bold text-slate-800 dark:text-white block">{isAr ? 'إضافات اختيارية:' : 'Optional Add-ons:'}</span>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {(selectedService.addons || []).filter((a) => a && a.active !== false).map((addon) => {
-                      const isAdded = selectedAddonsList.some((a) => a.id === addon.id);
-                      return (
-                        <div
-                          key={addon.id}
-                          onClick={() =>
-                            setSelectedAddonsList((prev) =>
-                              isAdded ? prev.filter((a) => a.id !== addon.id) : [...prev, addon]
-                            )
-                          }
-                          className={cn(
-                            'p-2.5 rounded-xl border text-xs cursor-pointer flex items-center justify-between',
-                            isAdded
-                              ? 'bg-amber-500/10 border-amber-500 text-amber-900 dark:text-amber-200 font-bold'
-                              : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-                          )}
-                        >
-                          <div className="flex items-center gap-2">
-                            <div className={cn('w-3.5 h-3.5 rounded-sm border flex items-center justify-center', isAdded ? 'border-amber-500 bg-amber-500 text-white' : 'border-slate-400')}>
-                              {isAdded && <CheckCircle2 className="w-2.5 h-2.5" />}
-                            </div>
-                            <span>{isAr ? addon.name : (addon.nameEn || autoTranslate(addon.name, 'en') || addon.name)}</span>
-                          </div>
-                          <span className="font-mono">+{addon.price} {isAr ? 'ج.م' : 'EGP'}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           )}
 
@@ -1262,11 +1263,8 @@ export function QuickBookingBottomSheet({
               {/* Selected Service Pill */}
               <div className="p-3 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-500/20 flex items-center justify-between">
                 <div>
-                  <span className="text-[10px] text-sky-600 dark:text-sky-400 font-bold">{isAr ? 'الخدمة المختارة:' : 'Selected Service:'}</span>
-                  <p className="text-xs font-bold text-slate-900 dark:text-white">
-                    {isAr ? selectedService?.title : (selectedService?.titleEn || selectedService?.title)}
-                    {selectedPkg && ` (${isAr ? selectedPkg.name : (selectedPkg.nameEn || selectedPkg.name)})`}
-                  </p>
+                  <span className="text-[10px] text-sky-600 dark:text-sky-400 font-bold">{isAr ? 'الخدمات المختارة:' : 'Selected services:'}</span>
+                  <p className="break-words text-xs font-bold text-slate-900 dark:text-white">{serviceNames}</p>
                   <div className="flex items-center gap-1 text-[10px] text-sky-600 dark:text-sky-400 font-semibold mt-0.5">
                     <Clock className="w-3 h-3" />
                     <span>{formatDuration(serviceDuration, isAr)}</span>
@@ -1695,39 +1693,24 @@ export function QuickBookingBottomSheet({
 
               {/* Order Final Summary Receipt */}
               <div className="p-3.5 rounded-2xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
-                <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                  <span>{isAr ? 'الخدمة:' : 'Service:'}</span>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    {isAr ? selectedService?.title : (selectedService?.titleEn || selectedService?.title)}
-                  </span>
-                </div>
-                {selectedPkg ? (
-                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                    <span>{isAr ? 'الباقة المختارة:' : 'Selected Package:'}</span>
-                    <span className="font-bold text-sky-600 dark:text-sky-400">
-                      {isAr ? selectedPkg.name : (selectedPkg.nameEn || selectedPkg.name)} ({selectedPkg.price} {isAr ? 'ج.م' : 'EGP'})
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                    <span>{isAr ? 'الباقة:' : 'Package:'}</span>
-                    <span className="font-medium text-slate-500">
-                      {isAr
-                        ? `بدون باقة (السعر الأساسي: ${selectedService?.price} ج.م)`
-                        : `Without package (Base price: ${selectedService?.price} EGP)`}
-                    </span>
-                  </div>
-                )}
-                {selectedAddonsList.length > 0 && (
-                  <div className="space-y-1 pt-1 border-t border-dashed border-slate-200 dark:border-slate-800">
-                    {selectedAddonsList.map((addon) => (
-                      <div key={addon.id} className="flex justify-between text-amber-700 dark:text-amber-400 text-[11px]">
-                        <span>+ {isAr ? addon.name : (addon.nameEn || addon.name)}:</span>
-                        <span className="font-mono font-bold">+{addon.price} {isAr ? 'ج.م' : 'EGP'}</span>
+                {quickLines.map(({ service, package: bundle, addons, pricing, duration }) => (
+                  <div key={service.id} className="space-y-1 border-b border-slate-200 pb-2 dark:border-slate-800">
+                    <div className="flex justify-between gap-2 font-bold text-slate-900 dark:text-white">
+                      <span>{isAr ? service.title : service.titleEn || service.title}</span>
+                      <bdi dir="ltr" className="shrink-0">{pricing.finalPrice} {isAr ? 'ج.م' : 'EGP'}</bdi>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300">
+                      {bundle ? (isAr ? bundle.name : bundle.nameEn || bundle.name) : (isAr ? 'الخدمة الأساسية' : 'Base service')}
+                      {' · '}{formatDuration(duration, isAr)}
+                    </p>
+                    {addons.map(addon => (
+                      <div key={addon.id} className="flex justify-between gap-2 text-amber-700 dark:text-amber-400">
+                        <span>{isAr ? addon.name : addon.nameEn || addon.name}</span>
+                        <bdi dir="ltr">+{addon.price} {isAr ? 'ج.م' : 'EGP'}</bdi>
                       </div>
                     ))}
                   </div>
-                )}
+                ))}
                 <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>{isAr ? 'الموعد:' : 'Appointment:'}</span>
                   <span className="font-bold text-slate-900 dark:text-white">
@@ -1738,22 +1721,22 @@ export function QuickBookingBottomSheet({
                   <span>{isAr ? 'رسوم الانتقال والمعدات:' : 'Travel & Equipment:'}</span>
                   <span className="font-bold text-emerald-600 dark:text-emerald-400">{isAr ? 'مجاناً (عرض اليوم)' : 'Free (Today\'s Offer)'}</span>
                 </div>
-                {quickPricing.catalogDiscount > 0 && (
+                {catalogDiscount > 0 && (
                   <div className="flex justify-between text-xs text-emerald-600 dark:text-emerald-400 font-bold">
-                    <span>{isAr ? `خصم العرض المباشر (${quickPricing.catalogDiscountPercent}%):` : `Direct Offer Discount (${quickPricing.catalogDiscountPercent}%):`}</span>
-                    <span className="font-mono">-{quickPricing.catalogDiscount} {isAr ? 'ج.م' : 'EGP'}</span>
+                    <span>{isAr ? 'خصومات الخدمات' : 'Service discounts'}</span>
+                    <span className="font-mono">-{catalogDiscount} {isAr ? 'ج.م' : 'EGP'}</span>
                   </div>
                 )}
                 <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex justify-between font-black text-sm text-slate-900 dark:text-white">
                   <span>{isAr ? 'الإجمالي للدفع عند الاستلام:' : 'Total Due upon Service:'}</span>
-                  <span className="text-sky-600 dark:text-sky-400 font-mono">{quickPricing.finalPrice} {isAr ? 'ج.م' : 'EGP'}</span>
+                  <span className="text-sky-600 dark:text-sky-400 font-mono">{quickTotalPrice} {isAr ? 'ج.م' : 'EGP'}</span>
                 </div>
               </div>
             </div>
           )}
 
           {/* ===================== STEP 4: SUCCESS CONFIRMATION ===================== */}
-          {step === 4 && (
+          {step === 4 && confirmedBooking && (
             <div className="py-6 flex flex-col items-center text-center space-y-5 animate-in zoom-in-95">
               <div className="w-16 h-16 rounded-full bg-emerald-500/10 text-emerald-500 flex items-center justify-center ring-8 ring-emerald-500/5">
                 <CheckCircle2 className="w-10 h-10" />
@@ -1764,9 +1747,7 @@ export function QuickBookingBottomSheet({
                   {isAr ? 'تم استلام طلب الحجز بنجاح!' : 'Booking Request Received Successfully!'}
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
-                  {isAr
-                    ? `سيتواصل معك فني كلينزو للتأكيد والانطلاق في الموعد المحدد: ${selectedDate} (${selectedSlotObj ? selectedSlotObj.label : selectedTime}).`
-                    : `The Cleanzo specialist will contact you to confirm and arrive on time: ${selectedDate} (${selectedSlotObj ? selectedSlotObj.labelEn : selectedTime}).`}
+                  {isAr ? 'تم تسجيل الطلب وهو بانتظار تأكيد الإدارة.' : 'Your booking is awaiting confirmation.'}
                 </p>
               </div>
 
@@ -1775,24 +1756,44 @@ export function QuickBookingBottomSheet({
                   <span className="text-slate-400">{isAr ? 'رقم الحجز:' : 'Booking ID:'}</span>
                   <span className="font-mono font-bold text-sky-600 dark:text-sky-400">#{confirmedOrderId}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-400">{isAr ? 'الخدمة:' : 'Service:'}</span>
-                  <span className="font-bold text-slate-800 dark:text-slate-200">
-                    {isAr ? selectedService?.title : (selectedService?.titleEn || selectedService?.title)}
-                    {selectedPkg && ` (${isAr ? selectedPkg.name : (selectedPkg.nameEn || selectedPkg.name)})`}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-slate-500">{isAr ? 'الموعد' : 'Appointment'}</span>
+                  <span className="flex flex-wrap items-center gap-1.5 font-bold">
+                    <bdi dir="ltr">{confirmedBooking.date}</bdi>
+                    <TimeRangeDisplay time={confirmedBooking.time} start={confirmedBooking.scheduledStart} end={confirmedBooking.scheduledEnd} format12 locale={isAr ? 'ar' : 'en'} />
                   </span>
                 </div>
-                {selectedAddonsList.length > 0 && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">{isAr ? 'الإضافات:' : 'Add-ons:'}</span>
-                    <span className="font-semibold text-amber-600 dark:text-amber-400">
-                      {selectedAddonsList.map((a) => (isAr ? a.name : (a.nameEn || a.name))).join(' + ')}
-                    </span>
+                {confirmedSnapshot?.services?.length ? confirmedSnapshot.services.map((line, index) => (
+                  <div key={`${line.serviceId}-${index}`} className="space-y-1 border-t border-slate-200 pt-2 dark:border-slate-800">
+                    <div className="flex justify-between gap-2 font-bold">
+                      <span>{isAr ? line.title : line.titleEn || line.title}</span>
+                      <bdi dir="ltr" className="shrink-0">{line.itemTotal} {isAr ? 'ج.م' : 'EGP'}</bdi>
+                    </div>
+                    <p className="text-slate-600 dark:text-slate-300">
+                      {line.packageSnapshot
+                        ? (isAr ? line.packageSnapshot.name : line.packageSnapshot.nameEn || line.packageSnapshot.name)
+                        : (isAr ? 'الخدمة الأساسية' : 'Base service')}
+                      {' · '}{formatDuration(line.duration, isAr)}
+                    </p>
+                    {line.addons?.map(addon => (
+                      <div key={addon.id} className="flex justify-between gap-2 text-slate-600 dark:text-slate-300">
+                        <span>{isAr ? addon.name : addon.nameEn || addon.name}</span>
+                        <bdi dir="ltr">+{addon.price} {isAr ? 'ج.م' : 'EGP'}</bdi>
+                      </div>
+                    ))}
+                  </div>
+                )) : (
+                  <p className="font-bold">{isAr ? confirmedSnapshot?.title : confirmedSnapshot?.titleEn || confirmedSnapshot?.title}</p>
+                )}
+                {confirmedBooking.discount > 0 && (
+                  <div className="flex justify-between gap-2 text-emerald-700 dark:text-emerald-400">
+                    <span>{isAr ? 'الخصم' : 'Discount'}</span>
+                    <bdi dir="ltr">-{confirmedBooking.discount} {isAr ? 'ج.م' : 'EGP'}</bdi>
                   </div>
                 )}
                 <div className="flex justify-between">
                   <span className="text-slate-400">{isAr ? 'المبلغ المطلوب:' : 'Amount Due:'}</span>
-                  <span className="font-bold text-emerald-600 font-mono">{quickTotalPrice} {isAr ? 'ج.م' : 'EGP'}</span>
+                  <span className="font-bold text-emerald-600 font-mono">{confirmedBooking.finalPrice} {isAr ? 'ج.م' : 'EGP'}</span>
                 </div>
               </div>
 
@@ -1808,13 +1809,12 @@ export function QuickBookingBottomSheet({
 
                 {(() => {
                   if (!supportWhatsApp) return null;
-                  const timeText = selectedSlotObj ? (isAr ? selectedSlotObj.label : selectedSlotObj.labelEn) : selectedTime;
-                  const pkgText = selectedPkg ? ` (${isAr ? selectedPkg.name : (selectedPkg.nameEn || selectedPkg.name)})` : '';
-                  const svcTitle = isAr ? (selectedService?.title || '') : (selectedService?.titleEn || selectedService?.title || '');
+                  const timeText = confirmedBooking.time;
+                  const svcTitle = isAr ? confirmedBooking.serviceSnapshot?.title : confirmedBooking.serviceSnapshot?.titleEn || confirmedBooking.serviceSnapshot?.title;
                   const waText = encodeURIComponent(
                     isAr
-                      ? `مرحباً كلينزو، أود متابعة طلبي رقم #${confirmedOrderId} لخدمة ${svcTitle}${pkgText} في موعد ${selectedDate} (${timeText}).`
-                      : `Hello Cleanzo, I would like to confirm my order #${confirmedOrderId} for ${svcTitle}${pkgText} on ${selectedDate} (${timeText}).`
+                      ? `مرحباً كلينزو، أود متابعة طلبي رقم #${confirmedOrderId} لخدمة ${svcTitle} في موعد ${confirmedBooking.date} (${timeText}).`
+                      : `Hello Cleanzo, I would like to confirm my order #${confirmedOrderId} for ${svcTitle} on ${confirmedBooking.date} (${timeText}).`
                   );
                   return (
                     <a
