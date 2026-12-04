@@ -34,7 +34,6 @@ import GlobalFilterEngine, {
   GlobalFilterValues,
   computeDatesForPreset,
   DynamicFilterField,
-  SortOption,
   StatusOption,
 } from '@/components/admin/GlobalFilterEngine';
 import { cn } from '@/lib/utils';
@@ -43,7 +42,7 @@ import { useAdminStore } from '@/store/useAdminStore';
 import { useServiceStore } from '@/store/useServiceStore';
 import { hasPermission } from '@/lib/permissions';
 import { getCategoryDisplayName, computeOrderCategory } from '@/lib/services/categoryUtils';
-import { doesOrderInvolveCategory, timeStringToMinutes } from '@/lib/bookingEngine';
+import { doesOrderInvolveCategory } from '@/lib/bookingEngine';
 
 const ORDER_STATUS_OPTIONS: StatusOption[] = [
   { label: 'الكل', value: 'all' },
@@ -53,15 +52,6 @@ const ORDER_STATUS_OPTIONS: StatusOption[] = [
   { label: 'قيد التنفيذ', value: 'in_progress', colorClass: 'bg-blue-600 text-white' },
   { label: 'مكتمل', value: 'completed', colorClass: 'bg-emerald-600 text-white' },
   { label: 'ملغي', value: 'cancelled', colorClass: 'bg-rose-600 text-white' },
-];
-
-const ORDER_SORT_OPTIONS: SortOption[] = [
-  { label: 'من الأبكر للأحدث حسب موعد الزيارة', sortBy: 'date', sortOrder: 'asc' },
-  { label: 'الأحدث حجزاً', sortBy: 'createdAt', sortOrder: 'desc' },
-  { label: 'الأقدم حجزاً', sortBy: 'createdAt', sortOrder: 'asc' },
-  { label: 'من الأحدث للأبكر حسب موعد الزيارة', sortBy: 'date', sortOrder: 'desc' },
-  { label: 'الأعلى قيمة وسعراً', sortBy: 'finalPrice', sortOrder: 'desc' },
-  { label: 'الأقل قيمة وسعراً', sortBy: 'finalPrice', sortOrder: 'asc' },
 ];
 
 export default function AdminOrdersPage() {
@@ -125,8 +115,8 @@ export default function AdminOrdersPage() {
     ...computeDatesForPreset('today'),
     status: 'all',
     dynamicFilters: {},
-    sortBy: 'date',
-    sortOrder: 'asc',
+    sortBy: 'createdAt',
+    sortOrder: 'desc',
   }));
 
   const [orderType, setOrderType] = useState<'all' | 'normal' | 'subscription'>('all');
@@ -183,8 +173,8 @@ export default function AdminOrdersPage() {
   // Query server when filters change
   const loadOrders = useCallback(() => {
     const params: any = {
-      sortBy: filterValues.sortBy,
-      sortOrder: filterValues.sortOrder,
+      sortBy: 'createdAt',
+      sortOrder: 'desc',
     };
     if (filterValues.search.trim()) params.search = filterValues.search.trim();
     if (filterValues.status && filterValues.status !== 'all') params.status = filterValues.status;
@@ -345,16 +335,10 @@ export default function AdminOrdersPage() {
     });
   }
 
-  const direction = filterValues.sortOrder === 'asc' ? 1 : -1;
-  combinedItems.sort((a, b) => {
-    const byAppointment = (a.date || '').slice(0, 10).localeCompare((b.date || '').slice(0, 10)) ||
-      timeStringToMinutes(a.raw.scheduledStart || a.raw.timeSlotStart || a.time) -
-      timeStringToMinutes(b.raw.scheduledStart || b.raw.timeSlotStart || b.time);
-    const primary = filterValues.sortBy === 'createdAt'
-      ? String(a.raw.createdAt || '').localeCompare(String(b.raw.createdAt || ''))
-      : filterValues.sortBy === 'finalPrice' ? a.price - b.price : byAppointment;
-    return primary * direction || byAppointment || a.id.localeCompare(b.id);
-  });
+  combinedItems.sort((a, b) =>
+    (Date.parse(b.raw.createdAt) || 0) - (Date.parse(a.raw.createdAt) || 0) ||
+    a.id.localeCompare(b.id)
+  );
 
   const loadingAppointments = (orderType !== 'subscription' && isLoading) || (orderType !== 'normal' && loadingVisits);
   const totalPages = Math.ceil(combinedItems.length / itemsPerPage) || 1;
@@ -566,8 +550,6 @@ export default function AdminOrdersPage() {
         searchPlaceholder="بحث برقم الطلب أو الزيارة، اسم العميل، الهاتف، أو الخدمة..."
         statusOptions={ORDER_STATUS_OPTIONS}
         dynamicFields={dynamicFields}
-        sortOptions={ORDER_SORT_OPTIONS}
-        sortLabel="ترتيب الطلبات"
         onFilterChange={handleFilterChange}
       />
 
