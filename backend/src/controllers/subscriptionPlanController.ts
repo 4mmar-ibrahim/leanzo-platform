@@ -4,6 +4,7 @@ import { SubscriptionPlan } from '../models/SubscriptionPlan.js';
 import { Service } from '../models/Service.js';
 import { sendSuccess, sendError } from '../utils/responseHandler.js';
 import { AuthenticatedAdminRequest } from '../middleware/adminAuthMiddleware.js';
+import { SCHEDULE_LOCK, withBookingLock } from '../services/availabilityService.js';
 import { AuditLog } from '../models/AuditLog.js';
 
 /**
@@ -52,7 +53,7 @@ export async function listPlansAdmin(req: AuthenticatedAdminRequest, res: Respon
   try {
     const { search, status, serviceId, page = '1', limit = '50' } = req.query;
 
-    const where: any = {};
+    const where: any = { status: { not: 'archived' } };
     if (status && status !== 'all') {
       where.status = String(status);
     }
@@ -131,7 +132,7 @@ export async function getPlanById(req: Request, res: Response): Promise<void> {
       },
     });
 
-    if (!plan) {
+    if (!plan || plan.status === 'archived') {
       sendError(res, 'باقة الاشتراك غير موجودة', 404, 'PLAN_NOT_FOUND');
       return;
     }
@@ -274,7 +275,7 @@ export async function updatePlan(req: AuthenticatedAdminRequest, res: Response):
     const id = req.params.id as string;
     const existing = await prisma.subscriptionPlan.findUnique({ where: { id } });
 
-    if (!existing) {
+    if (!existing || existing.status === 'archived') {
       sendError(res, 'باقة الاشتراك غير موجودة', 404, 'PLAN_NOT_FOUND');
       return;
     }
@@ -372,7 +373,7 @@ export async function updatePlan(req: AuthenticatedAdminRequest, res: Response):
     if (order !== undefined) data.order = parseInt(String(order), 10) || 0;
 
     const updated = await prisma.subscriptionPlan.update({
-      where: { id },
+      where: { id, status: { not: 'archived' } },
       data,
       include: { service: true },
     });
@@ -403,7 +404,7 @@ export async function togglePlanStatus(req: AuthenticatedAdminRequest, res: Resp
     const id = req.params.id as string;
     const plan = await prisma.subscriptionPlan.findUnique({ where: { id } });
 
-    if (!plan) {
+    if (!plan || plan.status === 'archived') {
       sendError(res, 'باقة الاشتراك غير موجودة', 404, 'PLAN_NOT_FOUND');
       return;
     }
@@ -411,7 +412,7 @@ export async function togglePlanStatus(req: AuthenticatedAdminRequest, res: Resp
     const newStatus = plan.status === 'active' ? 'inactive' : 'active';
 
     const updated = await prisma.subscriptionPlan.update({
-      where: { id },
+      where: { id, status: { not: 'archived' } },
       data: { status: newStatus },
     });
 
@@ -440,45 +441,33 @@ export async function deletePlan(req: AuthenticatedAdminRequest, res: Response):
   try {
     const id = req.params.id as string;
 
-    const plan = await prisma.subscriptionPlan.findUnique({
-      where: { id },
-    });
+    const result = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const plan = await prisma.subscriptionPlan.findUnique({ where: { id } });
+      if (!plan) return { id, deleted: true };
+      if (plan.status === 'archived') return { id, archived: true };
 
-    if (!plan) {
-      sendError(res, 'باقة الاشتراك غير موجودة', 404, 'PLAN_NOT_FOUND');
-      return;
-    }
+      const linked = await prisma.subscription.count({ where: { planId: id } });
+      if (linked > 0) {
+        await prisma.subscriptionPlan.update({ where: { id }, data: { status: 'archived' } });
+      } else {
+        await prisma.subscriptionPlan.delete({ where: { id } });
+      }
 
-    const linkedSubscriptionsCount = await prisma.subscription.count({
-      where: { planId: id },
-    });
-
-    if (linkedSubscriptionsCount > 0) {
-      // Safe business rule: Archive instead of hard-deleting when records exist
-      await prisma.subscriptionPlan.update({
-        where: { id },
-        data: { status: 'archived' },
+      await AuditLog.create({
+        adminId: req.admin?._id?.toString() || 'admin',
+        adminName: req.admin?.name || 'Admin',
+        adminRole: req.admin?.role || 'manager',
+        action: linked > 0 ? 'أرشفة باقة اشتراك' : 'حذف باقة اشتراك',
+        module: 'subscriptions',
+        entityType: 'subscription_plan',
+        entityId: id,
+        target: id,
+        details: plan.name,
       });
-
-      sendSuccess(res, { archived: true }, 'تم أرشفة باقة الاشتراك لوجود اشتراكات مرتبطة بها سابقاً');
-      return;
-    }
-
-    await prisma.subscriptionPlan.delete({ where: { id } });
-
-    await AuditLog.create({
-      adminId: req.admin?._id?.toString() || 'admin',
-      adminName: req.admin?.name || 'Admin',
-      adminRole: req.admin?.role || 'manager',
-      action: 'حذف باقة اشتراك',
-      module: 'subscriptions',
-      entityType: 'subscription_plan',
-      entityId: id,
-      target: id,
-      details: `تم حذف باقة (${plan.name}) نهائياً`,
+      return linked > 0 ? { id, archived: true } : { id, deleted: true };
     });
 
-    sendSuccess(res, { id, deleted: true }, 'تم حذف باقة الاشتراك بنجاح');
+    sendSuccess(res, result, 'تم حذف الباقة من قائمة الاشتراكات');
   } catch (err: any) {
     sendError(res, err.message, 500);
   }

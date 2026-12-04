@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useLocaleStore } from '@/store/useLocaleStore';
 import { useAuthStore } from '@/store/useAuthStore';
+import { useSettingsStore } from '@/store/useSettingsStore';
 import { useServiceStore } from '@/store/useServiceStore';
 import { toast } from 'sonner';
 import { apiGet, apiPost } from '@/lib/api';
@@ -33,7 +34,7 @@ import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { CleanzoImage } from '@/components/common/CleanzoImage';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
-import { timeStringToMinutes, isTimeIntervalOverlapping } from '@/lib/bookingEngine';
+import { timeStringToMinutes, isTimeIntervalOverlapping, isExceptionClosedDay } from '@/lib/bookingEngine';
 import { CMSPreviewBanner } from '@/components/common/CMSPreviewBanner';
 import {
   validateEgyptianPhone,
@@ -378,6 +379,23 @@ export default function SubscriptionsPage() {
 
   const activeVisitDate = visitSchedules[activeVisitIndex]?.date;
   const activeVisitServiceId = selectedPlan?.serviceId;
+  const bookingSettings = useSettingsStore(state => state.settings.booking);
+  const todayInCairo = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date());
+  const [browseMonth, setBrowseMonth] = useState<{ visit: number; month: string }>();
+  const currentMonth = browseMonth?.visit === activeVisitIndex
+    ? browseMonth.month : (activeVisitDate || todayInCairo).slice(0, 7);
+  const visitCategory = selectedPlan?.service?.category || services.find(service => service.id === activeVisitServiceId)?.category;
+  const monthDate = new Date(`${currentMonth}-01T00:00:00Z`);
+  const visitDateOptions = Array.from({ length: new Date(Date.UTC(monthDate.getUTCFullYear(), monthDate.getUTCMonth() + 1, 0)).getUTCDate() },
+    (_, index) => `${currentMonth}-${String(index + 1).padStart(2, '0')}`)
+    .filter(date => date >= todayInCairo && !isExceptionClosedDay(date, bookingSettings, [visitCategory]));
+
+  function moveVisitMonth(offset: number) {
+    const next = new Date(monthDate);
+    next.setUTCMonth(next.getUTCMonth() + offset);
+    setBrowseMonth({ visit: activeVisitIndex, month: next.toISOString().slice(0, 7) });
+  }
+
   useEffect(() => {
     if (currentStep !== 2 || !activeVisitDate || !activeVisitServiceId) return;
     const request = new AbortController();
@@ -908,18 +926,26 @@ export default function SubscriptionsPage() {
                   </div>
                 </div>
 
-                {/* Date Picker Input */}
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                    {isAr ? 'تاريخ الزيارة:' : 'Date:'}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" className="min-h-11 rounded-lg border border-border px-2 text-xs"
+                    disabled={currentMonth <= todayInCairo.slice(0, 7)}
+                    onClick={() => moveVisitMonth(-1)}>
+                    {isAr ? 'الشهر السابق' : 'Previous month'}
+                  </button>
+                  <label className="grid gap-1 text-xs font-bold">
+                    {new Intl.DateTimeFormat(isAr ? 'ar-EG' : 'en', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(monthDate)}
+                    <select dir="ltr" className="min-h-11 rounded-lg border border-border bg-background px-2"
+                      aria-label={isAr ? 'تاريخ الزيارة' : 'Visit date'}
+                      value={activeVisitDate && visitDateOptions.includes(activeVisitDate) ? activeVisitDate : ''}
+                      onChange={(event) => handleDateChange(activeVisitIndex, event.target.value)}>
+                      <option value="" disabled>{isAr ? 'اختر يوم الزيارة' : 'Choose a visit day'}</option>
+                      {visitDateOptions.map(date => <option key={date} value={date}>{date}</option>)}
+                    </select>
                   </label>
-                  <input
-                    type="date"
-                    min={new Date().toISOString().split('T')[0]}
-                    value={visitSchedules[activeVisitIndex]?.date || ''}
-                    onChange={(e) => handleDateChange(activeVisitIndex, e.target.value)}
-                    className="px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold focus:outline-hidden focus:ring-2 focus:ring-[#0866C6]"
-                  />
+                  <button type="button" className="min-h-11 rounded-lg border border-border px-2 text-xs"
+                    onClick={() => moveVisitMonth(1)}>
+                    {isAr ? 'الشهر التالي' : 'Next month'}
+                  </button>
                 </div>
               </div>
 

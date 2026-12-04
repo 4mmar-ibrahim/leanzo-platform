@@ -218,9 +218,11 @@ export const cleanzoApi = {
       serviceIds?: string[],
       excludeBookingId?: string,
       category?: string,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      selection?: Array<{ serviceId: string; packageId?: string; addonIds?: string[] }>
     ) => {
       const params = new URLSearchParams({ date });
+      if (selection && selection.length > 1) params.set('selection', JSON.stringify(selection));
       if (serviceId) params.append('serviceId', serviceId);
       if (duration) params.append('duration', String(duration));
       if (serviceIds && serviceIds.length > 0) params.append('serviceIds', serviceIds.join(','));

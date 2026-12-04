@@ -252,6 +252,7 @@ function AdminSidebarComponent({
             { title: 'روابط أسفل الموقع (الفوتر)', href: '/admin/settings/footer-links' },
             { title: 'تجربة الموبايل (App)', href: '/admin/settings/mobile' },
             { title: 'قواعد الحجز والمواعيد', href: '/admin/settings/booking' },
+            { title: 'استثناءات جدول الحجز', href: '/admin/settings/booking-exceptions' },
             { title: 'بيانات التواصل', href: '/admin/settings/contact' },
             { title: 'منصات التواصل', href: '/admin/settings/social' },
             { title: 'تفضيلات الإشعارات', href: '/admin/settings/notifications' },

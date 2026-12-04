@@ -6,6 +6,7 @@ import { AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { AuthenticatedAdminRequest } from '../middleware/adminAuthMiddleware.js';
 import {
   createSubscriptionAtomic,
+  cancelCustomerSubscriptionAdmin,
   cancelSubscriptionVisit,
   rescheduleSubscriptionVisit,
   completeSubscriptionVisit,
@@ -360,6 +361,8 @@ export async function getAllSubscriptionsAdmin(req: AuthenticatedAdminRequest, r
 
     if (status && status !== 'all') {
       where.status = String(status);
+    } else if (req.query.excludeCancelled === 'true') {
+      where.status = { not: 'cancelled' };
     }
     if (serviceId) {
       where.serviceId = String(serviceId);
@@ -487,6 +490,19 @@ export async function getSubscriptionByIdAdmin(req: AuthenticatedAdminRequest, r
 /**
  * Admin: Update subscription status
  */
+export async function deleteCustomerSubscriptionAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
+  try {
+    const updated = await cancelCustomerSubscriptionAdmin(req.params.id as string, {
+      id: req.admin?._id?.toString() || 'admin',
+      name: req.admin?.name || 'Admin',
+      role: req.admin?.role || 'manager',
+    });
+    sendSuccess(res, { id: updated.id, status: updated.status }, 'تم إلغاء الاشتراك وتحرير مواعيده');
+  } catch (err: any) {
+    sendError(res, err.message, err.statusCode || 500, err.code);
+  }
+}
+
 export async function updateSubscriptionStatusAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
     const id = req.params.id as string;
@@ -498,12 +514,30 @@ export async function updateSubscriptionStatusAdmin(req: AuthenticatedAdminReque
       return;
     }
 
-    const updated = await prisma.subscription.update({
-      where: { id },
-      data: {
-        status,
-        ...(notes ? { notes: String(notes) } : {}),
-      },
+    if (status === 'cancelled') {
+      const updated = await cancelCustomerSubscriptionAdmin(id, {
+        id: req.admin?._id?.toString() || 'admin',
+        name: req.admin?.name || 'Admin',
+        role: req.admin?.role || 'manager',
+      }, notes ? String(notes) : undefined);
+      sendSuccess(res, updated, 'تم إلغاء الاشتراك وتحرير مواعيده');
+      return;
+    }
+
+    const updated = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const existing = await prisma.subscription.findUnique({ where: { id }, select: { status: true, updatedAt: true } });
+      if (!existing) {
+        throw Object.assign(new Error('الاشتراك غير موجود'), { statusCode: 404, code: 'SUBSCRIPTION_NOT_FOUND' });
+      }
+      if (existing.status === 'cancelled') {
+        throw Object.assign(new Error('تم إلغاء مواعيد هذا الاشتراك. يمكنك إنشاء اشتراك جديد.'), {
+          statusCode: 409, code: 'SUBSCRIPTION_CANCELLED',
+        });
+      }
+      return prisma.subscription.update({
+        where: { id, updatedAt: existing.updatedAt },
+        data: { status, ...(notes ? { notes: String(notes) } : {}) },
+      });
     });
 
     await AuditLog.create({
@@ -520,7 +554,7 @@ export async function updateSubscriptionStatusAdmin(req: AuthenticatedAdminReque
 
     sendSuccess(res, updated, 'تم تحديث حالة الاشتراك بنجاح');
   } catch (err: any) {
-    sendError(res, err.message, 500);
+    sendError(res, err.message, err.statusCode || 500, err.code);
   }
 }
 
@@ -529,10 +563,13 @@ export async function updateSubscriptionStatusAdmin(req: AuthenticatedAdminReque
  */
 export async function getAllVisitsAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
-    const { date, status, serviceId, technicianId, search, page = '1', limit = '50' } = req.query;
+    const { date, dateFrom, dateTo, status, serviceId, technicianId, search, page = '1', limit = '50' } = req.query;
 
     const where: any = {};
     if (date) where.date = String(date);
+    else if (dateFrom || dateTo) {
+      where.date = { ...(dateFrom ? { gte: String(dateFrom) } : {}), ...(dateTo ? { lte: String(dateTo) } : {}) };
+    }
     if (status && status !== 'all') where.status = String(status);
     if (serviceId) where.serviceId = String(serviceId);
     if (technicianId) where.assignedTechnicianId = String(technicianId);
@@ -558,7 +595,7 @@ export async function getAllVisitsAdmin(req: AuthenticatedAdminRequest, res: Res
     const [visits, total] = await Promise.all([
       prisma.subscriptionVisit.findMany({
         where,
-        orderBy: [{ date: 'asc' }, { scheduledStart: 'asc' }],
+        orderBy: [{ date: 'asc' }, { scheduledStart: 'asc' }, { id: 'asc' }],
         skip,
         take: limitNum,
         include: {

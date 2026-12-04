@@ -62,6 +62,7 @@ interface GlobalFilterEngineProps {
   statusOptions?: StatusOption[];
   dynamicFields?: DynamicFilterField[];
   sortOptions?: SortOption[];
+  sortLabel?: string;
   searchPlaceholder?: string;
   onFilterChange: (values: GlobalFilterValues) => void;
   className?: string;
@@ -77,44 +78,27 @@ const DATE_PRESETS: { id: DatePreset; label: string }[] = [
   { id: 'custom', label: 'مخصص' },
 ];
 
-export function computeDatesForPreset(preset: DatePreset): { dateFrom: string; dateTo: string } {
-  const toLocalIso = (d: Date) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+export function computeDatesForPreset(preset: DatePreset, now = new Date()): { dateFrom: string; dateTo: string } {
+  const todayStr = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(now);
+
+  const daysAgo = (days: number) => {
+    const date = new Date(`${todayStr}T00:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - days);
+    return date.toISOString().slice(0, 10);
   };
 
-  const today = new Date();
-  const todayStr = toLocalIso(today);
-
   switch (preset) {
-    case 'today':
-      return { dateFrom: todayStr, dateTo: todayStr };
+    case 'today': return { dateFrom: todayStr, dateTo: todayStr };
     case 'yesterday': {
-      const y = new Date();
-      y.setDate(y.getDate() - 1);
-      const yStr = toLocalIso(y);
-      return { dateFrom: yStr, dateTo: yStr };
+      const yesterday = daysAgo(1);
+      return { dateFrom: yesterday, dateTo: yesterday };
     }
-    case 'last_7_days': {
-      const d = new Date();
-      d.setDate(d.getDate() - 6);
-      return { dateFrom: toLocalIso(d), dateTo: todayStr };
-    }
-    case 'last_30_days': {
-      const d = new Date();
-      d.setDate(d.getDate() - 29);
-      return { dateFrom: toLocalIso(d), dateTo: todayStr };
-    }
-    case 'this_month': {
-      const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-      return { dateFrom: toLocalIso(firstDay), dateTo: todayStr };
-    }
-    case 'all':
-    case 'custom':
-    default:
-      return { dateFrom: '', dateTo: '' };
+    case 'last_7_days': return { dateFrom: daysAgo(6), dateTo: todayStr };
+    case 'last_30_days': return { dateFrom: daysAgo(29), dateTo: todayStr };
+    case 'this_month': return { dateFrom: `${todayStr.slice(0, 7)}-01`, dateTo: todayStr };
+    default: return { dateFrom: '', dateTo: '' };
   }
 }
 
@@ -123,6 +107,7 @@ export default function GlobalFilterEngine({
   statusOptions = [],
   dynamicFields = [],
   sortOptions = [],
+  sortLabel,
   searchPlaceholder = 'بحث بالاسم، الكود، الهاتف...',
   onFilterChange,
   className,
@@ -341,24 +326,28 @@ export default function GlobalFilterEngine({
         {/* Sort Dropdown & Expand Controls */}
         <div className="flex items-center gap-2 self-end lg:self-auto">
           {sortOptions.length > 0 && (
-            <div className="relative flex items-center">
-              <select
-                value={`${sortBy}:${sortOrder}`}
-                onChange={(e) => {
-                  const [sb, so] = e.target.value.split(':');
-                  setSortBy(sb);
-                  setSortOrder(so as 'asc' | 'desc');
-                }}
-                className="pl-3 pr-8 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold focus:outline-hidden focus:border-sky-500 appearance-none cursor-pointer"
-              >
-                {sortOptions.map((opt) => (
-                  <option key={`${opt.sortBy}:${opt.sortOrder}`} value={`${opt.sortBy}:${opt.sortOrder}`}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
-            </div>
+            <label className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {sortLabel && <span>{sortLabel}</span>}
+              <span className="relative flex items-center">
+                <select
+                  aria-label={sortLabel || 'الترتيب'}
+                  value={`${sortBy}:${sortOrder}`}
+                  onChange={(e) => {
+                    const [sb, so] = e.target.value.split(':');
+                    setSortBy(sb);
+                    setSortOrder(so as 'asc' | 'desc');
+                  }}
+                  className="min-h-11 pl-3 pr-8 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 font-bold focus:outline-hidden focus:border-sky-500 appearance-none cursor-pointer"
+                >
+                  {sortOptions.map((opt) => (
+                    <option key={`${opt.sortBy}:${opt.sortOrder}`} value={`${opt.sortBy}:${opt.sortOrder}`}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 pointer-events-none" />
+              </span>
+            </label>
           )}
 
           {/* Advanced toggle button */}

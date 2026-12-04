@@ -180,6 +180,11 @@ export async function createSubscriptionAtomic(input: CreateSubscriptionInput): 
   const endDate = new Date(startDate.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
   return await withBookingLock(SCHEDULE_LOCK, async () => {
+    const currentPlan = await prisma.subscriptionPlan.findUnique({ where: { id: plan.id }, select: { status: true } });
+    if (currentPlan?.status !== 'active') {
+      throw Object.assign(new Error('باقة الاشتراك غير متاحة حالياً'), { statusCode: 409, code: 'PLAN_UNAVAILABLE' });
+    }
+
     // 4. Pre-validate each requested visit slot against Dynamic Continuous Availability Engine
     const validatedVisitSlots: Array<{
       date: string;
@@ -414,6 +419,62 @@ export function resolveVisitCancellationRequest(metadata: Prisma.JsonValue, stat
     ...data,
     cancellationRequest: { ...data.cancellationRequest, status, reviewedAt: new Date().toISOString() },
   };
+}
+
+export async function cancelCustomerSubscriptionAdmin(
+  id: string,
+  admin: { id: string; name: string; role: string },
+  notes?: string,
+) {
+  return withBookingLock(SCHEDULE_LOCK, async () => {
+    const subscription = await prisma.subscription.findUnique({
+      where: { id },
+      include: { visits: { where: { status: { in: ['pending', 'confirmed', 'assigned', 'in_progress'] } } } },
+    });
+    if (!subscription) {
+      throw Object.assign(new Error('الاشتراك غير موجود'), { statusCode: 404, code: 'SUBSCRIPTION_NOT_FOUND' });
+    }
+    if (subscription.visits.some(visit => visit.status === 'in_progress' ||
+      (Array.isArray(visit.timeline) && visit.timeline.some((event: any) => event?.status === 'in_progress')))) {
+      throw Object.assign(new Error('توجد زيارة قيد التنفيذ. أنهِ الزيارة قبل إلغاء الاشتراك.'), {
+        statusCode: 409, code: 'SUBSCRIPTION_VISIT_IN_PROGRESS',
+      });
+    }
+    if (subscription.status === 'cancelled' && subscription.visits.length === 0 && !subscription.autoRenew) {
+      return subscription;
+    }
+
+    const cancelledAt = new Date();
+    const reason = 'إلغاء الاشتراك بواسطة الإدارة';
+    const event = {
+      status: 'cancelled', label: reason, labelEn: 'Subscription cancelled by admin',
+      timestamp: cancelledAt.toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Africa/Cairo' }),
+      completed: true, description: reason, changedBy: admin.name,
+    };
+
+    for (const visit of subscription.visits) {
+      await prisma.subscriptionVisit.update({
+        where: { id: visit.id, updatedAt: visit.updatedAt },
+        data: {
+          status: 'cancelled', cancelledAt, cancellationSource: 'admin', cancellationReason: reason,
+          metadata: resolveVisitCancellationRequest(visit.metadata, 'approved'),
+          timeline: [...(Array.isArray(visit.timeline) ? visit.timeline : []), event],
+        },
+      });
+    }
+
+    const updated = await prisma.subscription.update({
+      where: { id, updatedAt: subscription.updatedAt },
+      data: { status: 'cancelled', autoRenew: false, ...(notes ? { notes } : {}) },
+    });
+
+    await AuditLog.create({
+      adminId: admin.id, adminName: admin.name, adminRole: admin.role,
+      action: 'إلغاء اشتراك عميل', module: 'subscriptions', entityType: 'subscription',
+      entityId: id, target: id, details: `تم إلغاء الاشتراك #${id} و${subscription.visits.length} زيارة`,
+    });
+    return updated;
+  });
 }
 
 /** Records a customer request or cancels the visit when an administrator acts. */
@@ -851,6 +912,10 @@ export async function renewSubscription(params: {
       if (!isOwner) {
         throw Object.assign(new Error('غير مصرح لك بتجديد هذا الاشتراك'), { statusCode: 403 });
       }
+    }
+
+    if (previousSub.status === 'cancelled') {
+      throw Object.assign(new Error('لا يمكن تجديد اشتراك ملغى'), { statusCode: 409, code: 'SUBSCRIPTION_CANCELLED' });
     }
 
     const planSnapshot = previousSub.planSnapshot as { allowRenewal?: boolean } | null;

@@ -1,3 +1,4 @@
+import { getExceptionIntervals, readBookingExceptions, type BookingException } from './bookingExceptionService.js';
 import { inDatabaseTransaction } from '../config/prisma.js';
 import { Booking, IBooking } from '../models/Booking.js';
 import { SubscriptionVisit } from '../models/SubscriptionVisit.js';
@@ -789,6 +790,42 @@ function occupiedUntil(
   return Math.max(start, Math.min(end, cancellationMinute));
 }
 
+type ExceptionService = { serviceId: string; category?: string; duration?: number };
+
+async function getExceptionWindows(
+  rules: BookingException[], date: string, duration: number, category?: string,
+  components?: ExceptionService[], serviceIds?: string[],
+) {
+  const scopes = new Set(rules.filter(rule => rule.date === date).map(rule => rule.scope));
+  const global = getExceptionIntervals(rules, date, 'all');
+  if (!scopes.has('car') && !scopes.has('home')) return { global, componentWindows: [] };
+
+  if (!components || components.length <= 1) {
+    const categories = new Set(category ? [category] : []);
+    // Older consumers send IDs only. Apply per-category rules conservatively until there are exact durations.
+    for (const id of serviceIds || []) {
+      const resolved = await resolveTargetCategory(undefined, id);
+      if (resolved) categories.add(resolved);
+    }
+    return { global: [...global, ...[...categories].flatMap(scope => getExceptionIntervals(rules, date, scope))],
+      componentWindows: [] };
+  }
+
+  let offset = 0;
+  const componentWindows: Array<{ after: number; before: number }> = [];
+  for (const [index, item] of components.entries()) {
+    const scope = await mapCategoryCanonical(item.category) || await resolveTargetCategory(undefined, item.serviceId) || category;
+    const itemDuration = index === components.length - 1 ? Math.max(0, duration - offset) : Number(item.duration) || 30;
+    if (scope) {
+      for (const block of getExceptionIntervals(rules, date, scope)) {
+        componentWindows.push({ after: block.start - offset - itemDuration, before: block.end - offset });
+      }
+    }
+    offset += itemDuration;
+  }
+  return { global, componentWindows };
+}
+
 export async function getAvailableSlots(
   dateStr: string,
   serviceId?: string,
@@ -796,7 +833,8 @@ export async function getAvailableSlots(
   serviceIds?: string[],
   excludeBookingId?: string,
   category?: string,
-  includeUnavailable: boolean = false
+  includeUnavailable: boolean = false,
+  components?: ExceptionService[],
 ): Promise<{
   date: string;
   isDayAvailable: boolean;
@@ -973,6 +1011,13 @@ export async function getAvailableSlots(
     }
   }
 
+  const exceptions = await getExceptionWindows(
+    await readBookingExceptions(), dateStr, timing.totalOccupiedMinutes, targetCategory, components, serviceIds,
+  );
+  for (const interval of exceptions.global) {
+    occupiedIntervals.push({ ...interval, type: 'booking', reason: 'الفترة مغلقة باستثناء من جدول العمل' });
+  }
+
   const workStartMin = timeStringToMinutes(settings.workingHoursStart);
   const workEndMin = timeStringToMinutes(settings.workingHoursEnd);
 
@@ -1035,6 +1080,11 @@ export async function getAvailableSlots(
   for (const block of freeBlocks) {
     let slotCursor = Math.ceil(Math.max(block.start, earliestAllowedMinutes));
     while (slotCursor + requiredDuration <= block.end) {
+      const closed = exceptions.componentWindows.find(window => slotCursor > window.after && slotCursor < window.before);
+      if (closed) {
+        slotCursor = closed.before;
+        continue;
+      }
       candidateStarts.add(slotCursor);
       slotCursor += requiredDuration;
     }
@@ -1082,7 +1132,8 @@ export async function getAvailableSlots(
     // Overlap condition: slotStart < occ.end && slotEnd > occ.start
     const collidingOcc = mergedOccupied.find((occ) => doIntervalsOverlap(slotStart, slotEnd, occ.start, occ.end));
 
-    const isAvailable = !isBreakConflict && !collidingOcc;
+    const exceptionConflict = exceptions.componentWindows.some(window => slotStart > window.after && slotStart < window.before);
+    const isAvailable = !isBreakConflict && !collidingOcc && !exceptionConflict;
     const reason = isBreakConflict ? breakReason : collidingOcc ? (collidingOcc.reason || 'محجوز بالكامل') : undefined;
 
     // Strict customer availability rule: Booked / colliding slots must NOT appear at all!
@@ -1250,6 +1301,16 @@ export async function assertSlotAvailability(params: {
 
   const slotStartMin = timeStringToMinutes(timeStr);
   const slotEndMin = slotStartMin + timing.totalOccupiedMinutes;
+
+  const exceptions = await getExceptionWindows(
+    await readBookingExceptions(), dateStr, timing.totalOccupiedMinutes, targetCategory, compositeServices, serviceIds,
+  );
+  if (exceptions.global.some(interval => doIntervalsOverlap(slotStartMin, slotEndMin, interval.start, interval.end)) ||
+      exceptions.componentWindows.some(window => slotStartMin > window.after && slotStartMin < window.before)) {
+    throw Object.assign(new Error('الفترة المطلوبة مغلقة وفقًا لاستثناءات جدول العمل'), {
+      statusCode: 409, code: 'TIME_SLOT_UNAVAILABLE',
+    });
+  }
 
   const workStartMin = timeStringToMinutes(settings.workingHoursStart);
   const workEndMin = timeStringToMinutes(settings.workingHoursEnd);

@@ -122,6 +122,14 @@ export function StepDateTime() {
     return selectedService?.id ? [selectedService.id] : [];
   }, [selectedServices, selectedService]);
 
+  const serviceSelection = useMemo(() => selectedServices.map(item => ({
+    serviceId: item.service.id,
+    packageId: item.selectedPackage?.id,
+    addonIds: item.selectedAddons?.map(addon => addon.id),
+  })), [selectedServices]);
+  const appointmentCategories = useMemo(() => [effectiveCategory, ...selectedServices.map(item => item.service.category)],
+    [effectiveCategory, selectedServices]);
+
   // Load public settings on mount
   useEffect(() => {
     fetchPublicSettings();
@@ -129,8 +137,8 @@ export function StepDateTime() {
 
   // Generate 14 upcoming selectable days
   const dateOptions: BookingDateOption[] = useMemo(() => {
-    return getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings);
-  }, [bookingSettings]);
+    return getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings, appointmentCategories);
+  }, [bookingSettings, appointmentCategories]);
 
   // Automatically select first available date on load if none selected
   useEffect(() => {
@@ -161,7 +169,8 @@ export function StepDateTime() {
         currentServiceIds,
         undefined,
         effectiveCategory,
-        request.signal
+        request.signal,
+        serviceSelection
       );
       if (request.signal.aborted) return;
 
@@ -208,7 +217,7 @@ export function StepDateTime() {
     } finally {
       if (!request.signal.aborted) setIsLoadingSlots(false);
     }
-  }, [selectedDate, selectedService, totalDuration, currentServiceIds, effectiveCategory, selectedTime, setTime]);
+  }, [selectedDate, selectedService, totalDuration, currentServiceIds, effectiveCategory, serviceSelection, selectedTime, setTime]);
 
   // Refetch when date changes
   useEffect(() => {

@@ -336,12 +336,21 @@ export function formatReservationSchedule(order?: {
   };
 }
 
+export function isExceptionClosedDay(
+  date: string, settings?: Partial<BookingSettings>, categories: readonly (string | undefined)[] = [],
+): boolean {
+  return Boolean(settings?.closedBookingDates?.some(rule => rule.date === date &&
+    (rule.scope === 'all' || categories.some(category => normalizeCategory(category) === rule.scope))));
+}
+
 export function getUpcomingBookingDates(
   daysAhead: number = 14,
-  settings?: Partial<BookingSettings>
+  settings?: Partial<BookingSettings>,
+  categories?: readonly (string | undefined)[]
 ): BookingDateOption[] {
   const dates: BookingDateOption[] = [];
-  const today = new Date();
+  const cairoDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date());
+  const today = new Date(`${cairoDate}T00:00:00Z`);
 
   const totalDays = settings?.advanceBookingDays || daysAhead || 14;
   const workingDays = settings?.workingDays && settings.workingDays.length > 0
@@ -358,14 +367,16 @@ export function getUpcomingBookingDates(
 
   for (let i = 0; i < totalDays; i++) {
     const d = new Date(today);
-    d.setDate(today.getDate() + i);
+    d.setUTCDate(today.getUTCDate() + i);
 
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const year = d.getUTCFullYear();
+    const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
     const dateString = `${year}-${month}-${day}`;
 
-    const dayIndex = d.getDay();
+    if (isExceptionClosedDay(dateString, settings, categories)) continue;
+
+    const dayIndex = d.getUTCDay();
     const isToday = i === 0;
 
     let isAvailable = true;

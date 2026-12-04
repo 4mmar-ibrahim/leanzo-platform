@@ -1,3 +1,4 @@
+import { calculateMultiServiceBookingPrice } from '../services/bookingPriceService.js';
 import { Request, Response } from 'express';
 import { getAvailableSlots, assertSlotAvailability, isBookingDate } from '../services/availabilityService.js';
 import { sendSuccess, sendError } from '../utils/responseHandler.js';
@@ -22,14 +23,32 @@ export async function checkDateAvailability(req: Request, res: Response): Promis
     res.setHeader('Expires', '0');
 
     const isIncludeUnavailable = includeUnavailable === 'true';
+    let pricedSelection;
+    if (typeof req.query.selection === 'string') {
+      try {
+        const items: unknown = JSON.parse(req.query.selection);
+        if (!Array.isArray(items) || items.length < 2 ||
+          items.some(item => !item || typeof item.serviceId !== 'string' ||
+            (item.packageId !== undefined && typeof item.packageId !== 'string') ||
+            (item.addonIds !== undefined && (!Array.isArray(item.addonIds) ||
+              item.addonIds.some((id: unknown) => typeof id !== 'string'))))) {
+          throw new Error('Invalid selection');
+        }
+        pricedSelection = await calculateMultiServiceBookingPrice(items);
+      } catch {
+        sendError(res, 'تعذر التحقق من الخدمات المختارة', 422);
+        return;
+      }
+    }
     const result = await getAvailableSlots(
       date,
       serviceId as string,
-      durationNum,
-      parsedServiceIds,
+      pricedSelection?.totalServiceDuration ?? durationNum,
+      pricedSelection?.items.map(item => item.serviceId) ?? parsedServiceIds,
       excludeBookingId as string | undefined,
       category as string | undefined,
-      isIncludeUnavailable
+      isIncludeUnavailable,
+      pricedSelection?.items,
     );
 
     // Ensure unavailable slots are stripped out unless specifically requested

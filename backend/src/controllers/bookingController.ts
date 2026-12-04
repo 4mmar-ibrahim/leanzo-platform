@@ -1208,7 +1208,9 @@ export async function getAllBookingsAdmin(req: AuthenticatedAdminRequest, res: R
     // Sorting
     const sortField = typeof sortBy === 'string' ? sortBy : 'createdAt';
     const sortDir = sortOrder === 'asc' ? 1 : -1;
-    const sort: any = { [sortField]: sortDir };
+    const sort: Record<string, 1 | -1> = { [sortField]: sortDir };
+    if (sortField === 'date') sort.scheduledStart = sortDir;
+    sort.id = 1;
 
     const pageNum = Math.max(1, parseInt(page as string, 10) || 1);
     const limitNum = Math.max(1, parseInt(limit as string, 10) || 50);

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   Calendar as CalendarIcon,
@@ -24,11 +24,15 @@ import {
   CalendarRange,
   Layers,
 } from 'lucide-react';
+import { apiGet } from '@/lib/api';
+import { timeStringToMinutes } from '@/lib/bookingEngine';
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { useOrderStore } from '@/store/useOrderStore';
 import { useTechnicianStore } from '@/store/useTechnicianStore';
 import { Order, OrderStatus } from '@/types';
-import { cn, formatTimeTo12Hour } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
 const ARABIC_MONTHS = [
@@ -72,55 +76,102 @@ function getCairoToday(): Date {
   return new Date(Date.UTC(value('year'), value('month') - 1, value('day')));
 }
 
+type CalendarVisit = Pick<Order, 'id' | 'date' | 'time' | 'status' | 'scheduledStart' | 'scheduledEnd' |
+  'customerName' | 'customerPhone' | 'technician' | 'serviceSnapshot'> & {
+  subscriptionId: string;
+  timeSlotStart?: string;
+  category?: string;
+  service?: Pick<Order['service'], 'title' | 'category'>;
+  subscription?: { category?: string };
+};
+type CalendarEntry = Order | CalendarVisit;
+
+function getAppointmentStart(entry: CalendarEntry): string {
+  return entry.scheduledStart ||
+    ('subscriptionId' in entry ? entry.timeSlotStart : undefined) ||
+    entry.time?.split(/[-–—]/)[0].trim() || '';
+}
+
 export default function AdminCalendarPage() {
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
   const [currentDate, setCurrentDate] = useState(getCairoToday);
   const [selectedBooking, setSelectedBooking] = useState<Order | null>(null);
+  const [selectedVisit, setSelectedVisit] = useState<CalendarVisit | null>(null);
+  const [visits, setVisits] = useState<CalendarVisit[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [showCancelled, setShowCancelled] = useState<boolean>(false);
+  const [timeSort, setTimeSort] = useState<'asc' | 'desc'>('asc');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'car' | 'home'>('all');
 
   const updateOrderStatusStore = useOrderStore((s) => s.updateOrderStatus);
   const technicians = useTechnicianStore((s) => s.technicians);
 
-  // Fetch real bookings from backend
+  const currentYear = currentDate.getUTCFullYear();
+  const currentMonthIndex = currentDate.getUTCMonth();
+  const currentDateStr = formatYYYYMMDD(currentDate);
+  const calendarRequest = useRef(0);
+
   const fetchCalendarOrders = useCallback(async () => {
+    const requestId = ++calendarRequest.current;
     setIsLoading(true);
-    try {
-      const res = await cleanzoApi.admin.getOrders({
-        limit: 500,
-        sortBy: 'date',
-        sortOrder: 'asc',
-      });
-      if (res && res.bookings) {
-        setOrders(res.bookings);
-        try {
-          useOrderStore.getState().setOrders(res.bookings);
-        } catch {
-          // ignore store sync errors
-        }
+    // Include the adjacent dates visible in the first and last weeks of the month.
+    const dateFrom = formatYYYYMMDD(new Date(Date.UTC(currentYear, currentMonthIndex, -5)));
+    const dateTo = formatYYYYMMDD(new Date(Date.UTC(currentYear, currentMonthIndex + 1, 6)));
+
+    const loadOrders = async () => {
+      const results: Order[] = [];
+      let pages = 1;
+      for (let page = 1; page <= pages && requestId === calendarRequest.current; page++) {
+        const response = await cleanzoApi.admin.getOrders({
+          bookingDateFrom: dateFrom, bookingDateTo: dateTo, limit: 100, page,
+          sortBy: 'date', sortOrder: 'asc',
+        });
+        results.push(...response.bookings);
+        pages = response.pagination.pages;
       }
-    } catch (err: any) {
-      console.warn('Backend bookings fetch fallback:', err?.message);
-      const fallback = useOrderStore.getState().orders;
-      if (fallback && fallback.length > 0) {
-        setOrders(fallback);
+      return results;
+    };
+    const loadVisits = async () => {
+      const results: CalendarVisit[] = [];
+      const query = new URLSearchParams({ dateFrom, dateTo, limit: '100' });
+      let pages = 1;
+      for (let page = 1; page <= pages && requestId === calendarRequest.current; page++) {
+        query.set('page', String(page));
+        const { data } = await apiGet<{ visits: CalendarVisit[]; pagination: { totalPages: number } }>(
+          `/subscriptions/admin/visits/all?${query}`, { isAdmin: true },
+        );
+        results.push(...data.visits);
+        pages = data.pagination.totalPages;
       }
-    } finally {
-      setIsLoading(false);
+      return results;
+    };
+
+    const [ordersResult, visitsResult] = await Promise.allSettled([loadOrders(), loadVisits()]);
+    if (requestId !== calendarRequest.current) return;
+    if (ordersResult.status === 'fulfilled') {
+      setOrders(ordersResult.value);
+    } else {
+      setOrders(useOrderStore.getState().orders);
     }
-  }, []);
+    setVisits(visitsResult.status === 'fulfilled' ? visitsResult.value : []);
+    setIsLoading(false);
+  }, [currentYear, currentMonthIndex]);
 
   useEffect(() => {
-    fetchCalendarOrders();
+    void fetchCalendarOrders();
+    window.addEventListener('cleanzo:booking-changed', fetchCalendarOrders);
+    return () => {
+      calendarRequest.current++;
+      window.removeEventListener('cleanzo:booking-changed', fetchCalendarOrders);
+    };
   }, [fetchCalendarOrders]);
 
-  // Current year & month values
-  const currentYear = currentDate.getUTCFullYear();
-  const currentMonthIndex = currentDate.getUTCMonth(); // 0-11
-  const currentDateStr = formatYYYYMMDD(currentDate);
+  const selectAppointment = (entry: CalendarEntry) => {
+    if ('subscriptionId' in entry) setSelectedVisit(entry);
+    else setSelectedBooking(entry);
+  };
 
   // Navigation handlers
   const handlePrev = () => {
@@ -201,16 +252,20 @@ export default function AdminCalendarPage() {
 
   // Filter orders based on cancelled, status, and category toggles
   const filteredOrders = useMemo(() => {
-    return orders.filter((o) => {
+    return [...orders, ...visits].filter((o) => {
       if (!showCancelled && o.status === 'cancelled') return false;
       if (statusFilter !== 'all' && o.status !== statusFilter) return false;
       if (categoryFilter !== 'all') {
-        const cat = o.category || o.service?.category || (o as any).serviceSnapshot?.category;
+        const cat = o.category || o.service?.category || o.serviceSnapshot?.category ||
+          ('subscriptionId' in o ? o.subscription?.category : undefined);
         if (cat !== categoryFilter) return false;
       }
       return true;
+    }).sort((a, b) => {
+      const difference = timeStringToMinutes(getAppointmentStart(a)) - timeStringToMinutes(getAppointmentStart(b));
+      return (timeSort === 'asc' ? difference : -difference) || a.id.localeCompare(b.id);
     });
-  }, [orders, showCancelled, statusFilter, categoryFilter]);
+  }, [orders, visits, showCancelled, statusFilter, categoryFilter, timeSort]);
 
   // Calendar Month Grid Calculation
   const monthGridDays = useMemo(() => {
@@ -227,7 +282,7 @@ export default function AdminCalendarPage() {
       dayNum: number;
       dateStr: string;
       isCurrentMonth: boolean;
-      orders: Order[];
+      orders: CalendarEntry[];
     }> = [];
 
     for (let i = startWeekdayOffset - 1; i >= 0; i--) {
@@ -286,8 +341,7 @@ export default function AdminCalendarPage() {
       d.setUTCDate(startOfWeek.getUTCDate() + i);
       const dStr = formatYYYYMMDD(d);
       const dayOrders = filteredOrders
-        .filter((o) => (o.date || '').slice(0, 10) === dStr)
-        .sort((a, b) => (a.scheduledStart || a.time || '').localeCompare(b.scheduledStart || b.time || ''));
+        .filter((o) => (o.date || '').slice(0, 10) === dStr);
       return {
         date: d,
         dayNum: d.getUTCDate(),
@@ -301,8 +355,7 @@ export default function AdminCalendarPage() {
   // Calendar Day View Orders (Active single day)
   const dayViewOrders = useMemo(() => {
     return filteredOrders
-      .filter((o) => (o.date || '').slice(0, 10) === currentDateStr)
-      .sort((a, b) => (a.scheduledStart || a.time || '').localeCompare(b.scheduledStart || b.time || ''));
+      .filter((o) => (o.date || '').slice(0, 10) === currentDateStr);
   }, [filteredOrders, currentDateStr]);
 
   // Handle status update
@@ -493,6 +546,18 @@ export default function AdminCalendarPage() {
             </button>
           </div>
 
+          <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+            ترتيب المواعيد
+            <select
+              value={timeSort}
+              onChange={(event) => setTimeSort(event.target.value === 'desc' ? 'desc' : 'asc')}
+              className="min-h-11 cursor-pointer rounded-lg bg-transparent font-bold text-slate-900 dark:text-slate-200"
+            >
+              <option className="dark:bg-slate-900" value="asc">من الأبكر للأحدث</option>
+              <option className="dark:bg-slate-900" value="desc">من الأحدث للأبكر</option>
+            </select>
+          </label>
+
           {/* Show Cancelled Filter */}
           <label className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
             <input
@@ -566,17 +631,13 @@ export default function AdminCalendarPage() {
                         o.service?.title ||
                         (o as any).serviceSnapshot?.title ||
                         'خدمة كلينزو';
-                      const startTime = formatTimeTo12Hour(
-                        o.scheduledStart ||
-                        (o.time ? o.time.split('–')[0].trim() : '--:--')
-                      );
 
                       return (
                         <div
                           key={o.id}
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSelectedBooking(o);
+                            selectAppointment(o);
                           }}
                           className={cn(
                             'p-1.5 rounded-lg border text-[10px] font-medium truncate cursor-pointer transition-transform hover:scale-[1.02] shadow-2xs',
@@ -584,7 +645,7 @@ export default function AdminCalendarPage() {
                           )}
                           title={`${sTitle} - ${o.customerName || ''} (${o.time || ''})`}
                         >
-                          <span className="font-bold">{startTime}</span> - {sTitle}
+                          <TimeRangeDisplay className="font-bold" start={getAppointmentStart(o)} format12 /> - {sTitle}{'subscriptionId' in o && ' · اشتراك'}
                         </div>
                       );
                     })}
@@ -664,7 +725,7 @@ export default function AdminCalendarPage() {
                       return (
                         <div
                           key={o.id}
-                          onClick={() => setSelectedBooking(o)}
+                          onClick={() => selectAppointment(o)}
                           className={cn(
                             'p-2.5 rounded-2xl border text-xs cursor-pointer transition-all hover:scale-[1.02] shadow-2xs space-y-1.5 bg-white dark:bg-slate-900',
                             cfg.chip
@@ -673,23 +734,21 @@ export default function AdminCalendarPage() {
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-black text-[11px] text-slate-900 dark:text-white flex items-center gap-1">
                               <Clock className="w-3 h-3 text-sky-500 inline" />
-                              {formatTimeTo12Hour(o.time || o.scheduledStart || '--:--')}
+                              <TimeRangeDisplay time={o.time} start={getAppointmentStart(o)} end={o.scheduledEnd} format12 />
                             </span>
                             <span className={cn('text-[9px] px-1.5 py-0.5 rounded-full font-bold', cfg.badge)}>
                               {cfg.label}
                             </span>
                           </div>
                           <p className="font-bold text-slate-900 dark:text-white truncate">
-                            {sTitle}
+                            {sTitle}{'subscriptionId' in o && ' · اشتراك'}
                           </p>
                           <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
                             {o.customerName || 'عميل كلينزو'}
                           </p>
                           <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-100 dark:border-slate-800/80">
                             <span>#{o.id}</span>
-                            <span className="font-black text-sky-600 dark:text-sky-400">
-                              {o.finalPrice || 0} ج.م
-                            </span>
+                            {!('subscriptionId' in o) && <span className="font-black text-sky-600 dark:text-sky-400">{o.finalPrice || 0} ج.م</span>}
                           </div>
                         </div>
                       );
@@ -747,7 +806,7 @@ export default function AdminCalendarPage() {
                 return (
                   <div
                     key={o.id}
-                    onClick={() => setSelectedBooking(o)}
+                    onClick={() => selectAppointment(o)}
                     className={cn(
                       'p-4 rounded-2xl border transition-all hover:scale-[1.01] cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 shadow-xs',
                       cfg.chip
@@ -757,11 +816,7 @@ export default function AdminCalendarPage() {
                       <div className="flex items-center gap-2">
                         <span className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
                           <Clock className="w-4 h-4 text-sky-500 inline" />
-                          {formatTimeTo12Hour(
-                            o.scheduledStart && o.scheduledEnd
-                              ? `${o.scheduledStart} – ${o.scheduledEnd}`
-                              : o.scheduledStart || o.time || '--:--'
-                          )}
+                          <TimeRangeDisplay time={o.time} start={getAppointmentStart(o)} end={o.scheduledEnd} format12 />
                         </span>
                         <span className={cn('text-xs px-2 py-0.5 rounded-full font-bold', cfg.badge)}>
                           {cfg.label}
@@ -770,7 +825,7 @@ export default function AdminCalendarPage() {
                       </div>
 
                       <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-                        {sTitle}
+                        {sTitle}{'subscriptionId' in o && ' · اشتراك'}
                       </h3>
 
                       <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
@@ -792,13 +847,11 @@ export default function AdminCalendarPage() {
                     </div>
 
                     <div className="flex items-center justify-between md:flex-col md:items-end gap-2 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 dark:border-slate-800">
-                      <span className="text-base font-black text-sky-600 dark:text-sky-400">
-                        {o.finalPrice || 0} ج.م
-                      </span>
+                      {!('subscriptionId' in o) && <span className="text-base font-black text-sky-600 dark:text-sky-400">{o.finalPrice || 0} ج.م</span>}
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedBooking(o);
+                          selectAppointment(o);
                         }}
                         className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-xs transition-colors"
                       >
@@ -816,6 +869,11 @@ export default function AdminCalendarPage() {
       {/* ------------------------------------------------------------- */}
       {/* 4. SELECTED BOOKING DETAILS MODAL                             */}
       {/* ------------------------------------------------------------- */}
+      <SubscriptionVisitDetailsModal
+        visit={selectedVisit}
+        isOpen={Boolean(selectedVisit)}
+        onClose={() => setSelectedVisit(null)}
+      />
       {selectedBooking && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
@@ -856,11 +914,7 @@ export default function AdminCalendarPage() {
                 <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/30">
                   <Clock className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                   <span>
-                    {formatTimeTo12Hour(
-                      selectedBooking.scheduledStart && selectedBooking.scheduledEnd
-                        ? `${selectedBooking.scheduledStart} – ${selectedBooking.scheduledEnd}`
-                        : selectedBooking.scheduledStart || selectedBooking.time || '--:--'
-                    )}
+                    <TimeRangeDisplay time={selectedBooking.time} start={getAppointmentStart(selectedBooking)} end={selectedBooking.scheduledEnd} format12 />
                   </span>
                 </div>
                 <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/30">

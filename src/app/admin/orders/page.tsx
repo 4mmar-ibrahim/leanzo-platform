@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   Search,
@@ -28,10 +28,11 @@ import { generateOfficialInvoiceHtml, printHtmlDocument } from '@/lib/printUtils
 import { OrderStatus, ServiceCategory } from '@/types';
 import { Sparkles, ShoppingBag } from 'lucide-react';
 import { apiGet } from '@/lib/api';
-import { formatTimeTo12Hour } from '@/lib/timeUtils';
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import GlobalFilterEngine, {
   GlobalFilterValues,
+  computeDatesForPreset,
   DynamicFilterField,
   SortOption,
   StatusOption,
@@ -42,7 +43,7 @@ import { useAdminStore } from '@/store/useAdminStore';
 import { useServiceStore } from '@/store/useServiceStore';
 import { hasPermission } from '@/lib/permissions';
 import { getCategoryDisplayName, computeOrderCategory } from '@/lib/services/categoryUtils';
-import { doesOrderInvolveCategory } from '@/lib/bookingEngine';
+import { doesOrderInvolveCategory, timeStringToMinutes } from '@/lib/bookingEngine';
 
 const ORDER_STATUS_OPTIONS: StatusOption[] = [
   { label: 'الكل', value: 'all' },
@@ -55,9 +56,10 @@ const ORDER_STATUS_OPTIONS: StatusOption[] = [
 ];
 
 const ORDER_SORT_OPTIONS: SortOption[] = [
+  { label: 'من الأبكر للأحدث حسب موعد الزيارة', sortBy: 'date', sortOrder: 'asc' },
   { label: 'الأحدث حجزاً', sortBy: 'createdAt', sortOrder: 'desc' },
   { label: 'الأقدم حجزاً', sortBy: 'createdAt', sortOrder: 'asc' },
-  { label: 'تاريخ تنفيذ الخدمة', sortBy: 'date', sortOrder: 'desc' },
+  { label: 'من الأحدث للأبكر حسب موعد الزيارة', sortBy: 'date', sortOrder: 'desc' },
   { label: 'الأعلى قيمة وسعراً', sortBy: 'finalPrice', sortOrder: 'desc' },
   { label: 'الأقل قيمة وسعراً', sortBy: 'finalPrice', sortOrder: 'asc' },
 ];
@@ -117,30 +119,45 @@ export default function AdminOrdersPage() {
     ];
   }, [categories]);
 
-  const [filterValues, setFilterValues] = useState<GlobalFilterValues>({
+  const [filterValues, setFilterValues] = useState<GlobalFilterValues>(() => ({
     search: '',
-    datePreset: 'all',
-    dateFrom: '',
-    dateTo: '',
+    datePreset: 'today',
+    ...computeDatesForPreset('today'),
     status: 'all',
     dynamicFilters: {},
-    sortBy: 'createdAt',
-    sortOrder: 'desc',
-  });
+    sortBy: 'date',
+    sortOrder: 'asc',
+  }));
 
   const [orderType, setOrderType] = useState<'all' | 'normal' | 'subscription'>('all');
   const [subscriptionVisits, setSubscriptionVisits] = useState<any[]>([]);
   const [selectedVisitForModal, setSelectedVisitForModal] = useState<any | null>(null);
 
+  const [loadingVisits, setLoadingVisits] = useState(true);
+  const visitRequest = useRef(0);
+  const { dateFrom, dateTo } = filterValues;
   const fetchSubscriptionVisits = useCallback(async () => {
+    const requestId = ++visitRequest.current;
+    setLoadingVisits(true);
     try {
-      const res = await apiGet('/subscriptions/admin/visits/all?limit=200');
-      const list = Array.isArray(res.data) ? res.data : (res.data as any)?.visits || [];
-      setSubscriptionVisits(list);
-    } catch (e) {
-      console.warn('Failed to load subscription visits:', e);
+      const query = new URLSearchParams({ limit: '100', dateFrom, dateTo });
+      const visits: any[] = [];
+      let pages = 1;
+      for (let page = 1; page <= pages && requestId === visitRequest.current; page++) {
+        query.set('page', String(page));
+        const { data } = await apiGet<{ visits: any[]; pagination: { totalPages: number } }>(
+          `/subscriptions/admin/visits/all?${query}`, { isAdmin: true }
+        );
+        visits.push(...data.visits);
+        pages = data.pagination.totalPages;
+      }
+      if (requestId === visitRequest.current) setSubscriptionVisits(visits);
+    } catch (error) {
+      if (requestId === visitRequest.current) console.warn('Failed to load subscription visits:', error);
+    } finally {
+      if (requestId === visitRequest.current) setLoadingVisits(false);
     }
-  }, []);
+  }, [dateFrom, dateTo]);
 
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
   const [page, setPage] = useState(1);
@@ -171,8 +188,8 @@ export default function AdminOrdersPage() {
     };
     if (filterValues.search.trim()) params.search = filterValues.search.trim();
     if (filterValues.status && filterValues.status !== 'all') params.status = filterValues.status;
-    if (filterValues.dateFrom) params.dateFrom = filterValues.dateFrom;
-    if (filterValues.dateTo) params.dateTo = filterValues.dateTo;
+    if (filterValues.dateFrom) params.bookingDateFrom = filterValues.dateFrom;
+    if (filterValues.dateTo) params.bookingDateTo = filterValues.dateTo;
     if (filterValues.dynamicFilters.category && filterValues.dynamicFilters.category !== 'all') {
       params.category = filterValues.dynamicFilters.category;
     }
@@ -183,7 +200,7 @@ export default function AdminOrdersPage() {
       params.maxPrice = filterValues.dynamicFilters.priceRange.max;
     }
 
-    fetchAdminOrders(params);
+    fetchAdminOrders(params, { allPages: true });
   }, [filterValues, fetchAdminOrders]);
 
   useEffect(() => {
@@ -227,6 +244,11 @@ export default function AdminOrdersPage() {
     setPage(1);
   }, []);
 
+  const matchesAppointmentDate = (date: string) => {
+    const day = date?.slice(0, 10);
+    return (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo);
+  };
+
   // Filter and sort locally if store has in-memory modifications or offline
   const filtered = orders.filter((o) => {
     const matchStatus = filterValues.status === 'all' || o.status === filterValues.status;
@@ -252,7 +274,7 @@ export default function AdminOrdersPage() {
     const matchPrice =
       (minP === undefined || price >= minP) && (maxP === undefined || price <= maxP);
 
-    return matchStatus && matchCategory && matchSearch && matchPrice;
+    return matchesAppointmentDate(o.date) && matchStatus && matchCategory && matchSearch && matchPrice;
   });
 
   // Filter Subscription Visits (TASK 05)
@@ -269,7 +291,7 @@ export default function AdminOrdersPage() {
       (v.customerPhone && v.customerPhone.includes(q)) ||
       (v.service?.title && v.service.title.toLowerCase().includes(q));
 
-    return matchStatus && matchCategory && matchSearch;
+    return matchesAppointmentDate(v.date) && matchStatus && matchCategory && matchSearch;
   });
 
   // Unified items list
@@ -323,6 +345,18 @@ export default function AdminOrdersPage() {
     });
   }
 
+  const direction = filterValues.sortOrder === 'asc' ? 1 : -1;
+  combinedItems.sort((a, b) => {
+    const byAppointment = (a.date || '').slice(0, 10).localeCompare((b.date || '').slice(0, 10)) ||
+      timeStringToMinutes(a.raw.scheduledStart || a.raw.timeSlotStart || a.time) -
+      timeStringToMinutes(b.raw.scheduledStart || b.raw.timeSlotStart || b.time);
+    const primary = filterValues.sortBy === 'createdAt'
+      ? String(a.raw.createdAt || '').localeCompare(String(b.raw.createdAt || ''))
+      : filterValues.sortBy === 'finalPrice' ? a.price - b.price : byAppointment;
+    return primary * direction || byAppointment || a.id.localeCompare(b.id);
+  });
+
+  const loadingAppointments = (orderType !== 'subscription' && isLoading) || (orderType !== 'normal' && loadingVisits);
   const totalPages = Math.ceil(combinedItems.length / itemsPerPage) || 1;
   const paginatedOrders = combinedItems.slice((page - 1) * itemsPerPage, page * itemsPerPage);
 
@@ -448,11 +482,11 @@ export default function AdminOrdersPage() {
             <span>إنشاء حجز جديد</span>
           </Link>
           <button
-            onClick={() => loadOrders()}
-            disabled={isLoading}
+            onClick={() => { loadOrders(); void fetchSubscriptionVisits(); }}
+            disabled={loadingAppointments}
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors shadow-xs"
           >
-            <RefreshCw className={cn('w-4 h-4', isLoading && 'animate-spin text-sky-500')} />
+            <RefreshCw className={cn('w-4 h-4', loadingAppointments && 'animate-spin text-sky-500')} />
             <span>تحديث</span>
           </button>
           {canExportCSV && (
@@ -528,10 +562,12 @@ export default function AdminOrdersPage() {
 
       {/* Global Filter Engine */}
       <GlobalFilterEngine
+        initialValues={filterValues}
         searchPlaceholder="بحث برقم الطلب أو الزيارة، اسم العميل، الهاتف، أو الخدمة..."
         statusOptions={ORDER_STATUS_OPTIONS}
         dynamicFields={dynamicFields}
         sortOptions={ORDER_SORT_OPTIONS}
+        sortLabel="ترتيب الطلبات"
         onFilterChange={handleFilterChange}
       />
 
@@ -564,7 +600,7 @@ export default function AdminOrdersPage() {
         <div className="block md:hidden divide-y divide-slate-100 dark:divide-slate-800">
           {paginatedOrders.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
-              لا توجد طلبات أو زيارات مطابقة لمعايير البحث الحالية.
+              {loadingAppointments ? 'جاري تحميل المواعيد…' : 'لا توجد طلبات أو زيارات مطابقة لمعايير البحث الحالية.'}
             </div>
           ) : (
             paginatedOrders.map((order) => {
@@ -607,7 +643,7 @@ export default function AdminOrdersPage() {
 
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span>
-                      {order.date} — {formatTimeTo12Hour(order.time)} ({order.area})
+                      {order.date} — <TimeRangeDisplay time={order.time} start={order.raw.scheduledStart} end={order.raw.scheduledEnd} format12 /> ({order.area})
                     </span>
                     <span className="font-bold text-sky-600 dark:text-sky-400 font-mono">
                       {order.price} ج.م {isSub && <span className="text-[9px] font-normal text-slate-400">(زيارة)</span>}
@@ -708,7 +744,7 @@ export default function AdminOrdersPage() {
               {paginatedOrders.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-16 text-center text-slate-400">
-                    لا توجد طلبات أو زيارات مطابقة للبحث أو الفلاتر المختارة.
+                    {loadingAppointments ? 'جاري تحميل المواعيد…' : 'لا توجد طلبات أو زيارات مطابقة للبحث أو الفلاتر المختارة.'}
                   </td>
                 </tr>
               ) : (
@@ -771,7 +807,7 @@ export default function AdminOrdersPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="text-slate-800 dark:text-slate-200">{order.date}</div>
-                        <span className="text-[10px] text-slate-400">{formatTimeTo12Hour(order.time)}</span>
+                        <span className="text-[10px] text-slate-400"><TimeRangeDisplay time={order.time} start={order.raw.scheduledStart} end={order.raw.scheduledEnd} format12 /></span>
                       </td>
                       <td className="py-3.5 px-4 max-w-[160px] truncate text-slate-600 dark:text-slate-300">
                         {order.area}

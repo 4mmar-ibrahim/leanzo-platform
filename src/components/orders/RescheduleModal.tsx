@@ -74,8 +74,8 @@ export function RescheduleModal({ isOpen, onClose, order, onSuccess, isAdmin = f
 
   // Upcoming valid dates
   const dateOptions = useMemo(
-    () => getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings),
-    [bookingSettings]
+    () => getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings, [order.category]),
+    [bookingSettings, order.category]
   );
 
   // Initialize selected date

@@ -24,7 +24,8 @@ import {
   ArrowUpRight,
   AlertCircle,
 } from 'lucide-react';
-import { apiGet, apiPut } from '@/lib/api';
+import { apiGet } from '@/lib/api';
+import { DeleteSubscriptionButton } from '@/components/admin/subscriptions/DeleteSubscriptionButton';
 import { toast } from 'sonner';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 
@@ -78,6 +79,7 @@ export default function AdminSubscriptionsPage() {
       query.set('page', String(page));
       query.set('limit', '20');
       if (statusFilter !== 'all') query.set('status', statusFilter);
+      else query.set('excludeCancelled', 'true');
       if (search.trim()) query.set('search', search.trim());
 
       let res: any;
@@ -315,7 +317,7 @@ export default function AdminSubscriptionsPage() {
         {/* Status Filter */}
         <div className="flex items-center gap-2 overflow-x-auto w-full md:w-auto scrollbar-none">
           {[
-            { key: 'all', label: 'الكل' },
+            { key: 'all', label: 'غير الملغاة' },
             { key: 'active', label: 'النشطة' },
             { key: 'completed', label: 'المكتملة' },
             { key: 'expired', label: 'المنتهية' },
@@ -380,6 +382,12 @@ export default function AdminSubscriptionsPage() {
                           <span>{sub.id}</span>
                           <ArrowUpRight className="w-3 h-3 opacity-60" />
                         </Link>
+                        {sub.status !== 'cancelled' && (
+                          <DeleteSubscriptionButton id={sub.id} onDeleted={() => {
+                            void fetchSubscriptions(1);
+                            void fetchAnalytics();
+                          }} />
+                        )}
                         {sub.renewalCycle > 1 && (
                           <span className="text-[10px] text-purple-600 dark:text-purple-400 font-bold block">
                             دورة تجديد #{sub.renewalCycle}

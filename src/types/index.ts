@@ -762,6 +762,7 @@ export interface CMSContentData {
 
 
 export interface BookingSettings {
+  closedBookingDates?: Array<{ date: string; scope: 'all' | 'car' | 'home' }>;
   stepGuide?: BookingGuide;
   workingDays: number[]; // 0=Sunday, 1=Monday, ... 5=Friday, 6=Saturday
   workingHoursStart: string; // e.g. "09:00"

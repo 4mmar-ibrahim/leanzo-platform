@@ -215,6 +215,13 @@ export default function AdminSettingsHubPage() {
       color: 'text-[#0866C6] bg-[#0866C6]/10',
     },
     {
+      title: 'استثناءات جدول الحجز',
+      desc: 'إغلاق يوم أو فترة وتقصير ساعات العمل لتاريخ معين',
+      href: '/admin/settings/booking-exceptions',
+      icon: Calendar,
+      color: 'text-[#0866C6] bg-[#0866C6]/10',
+    },
+    {
       title: 'بيانات التواصل والدعم (Contact Info)',
       desc: 'أرقام الهواتف، رابط واتساب، والعنوان المعروض في الموقع',
       href: '/admin/settings/contact',

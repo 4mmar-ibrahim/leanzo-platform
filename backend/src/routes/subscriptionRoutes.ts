@@ -18,6 +18,7 @@ import {
   getAllSubscriptionsAdmin,
   getSubscriptionByIdAdmin,
   updateSubscriptionStatusAdmin,
+  deleteCustomerSubscriptionAdmin,
   getAllVisitsAdmin,
   assignTechnicianToVisitAdmin,
   updateVisitStatusAdmin,
@@ -100,6 +101,7 @@ router.post('/admin/visits/:visitId/cancel', authenticateAdmin, authorize('subsc
 router.post('/visits/:visitId/cancel', authenticateAdmin, authorize('subscriptions', 'edit'), cancelVisitAdmin);
 
 // Admin Subscription Detail & Status
+router.delete('/admin/:id', authenticateAdmin, authorize('subscriptions', 'delete'), deleteCustomerSubscriptionAdmin);
 router.get('/admin/:id', authenticateAdmin, authorize('subscriptions', 'view'), getSubscriptionByIdAdmin);
 router.get('/:id', authenticateAdmin, authorize('subscriptions', 'view'), getSubscriptionByIdAdmin);
 

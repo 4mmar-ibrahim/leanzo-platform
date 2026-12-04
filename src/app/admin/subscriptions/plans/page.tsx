@@ -233,11 +233,11 @@ export default function AdminSubscriptionPlansPage() {
   const handleDeletePlan = async (plan: IPlan) => {
     if (!confirm(`هل أنت متأكد من حذف الباقة "${plan.name}"؟`)) return;
     try {
-      await apiDelete(`/subscriptions/plans/${plan.id}`);
-      toast.success('تم حذف الباقة بنجاح');
-      fetchData();
+      const { data } = await apiDelete<{ archived?: boolean }>(`/subscriptions/admin/plans/${encodeURIComponent(plan.id)}`, { isAdmin: true });
+      setPlans(current => current.filter(item => item.id !== plan.id));
+      toast.success(data.archived ? 'تم حذف الباقة من القائمة، والاشتراكات المرتبطة بها محفوظة' : 'تم حذف الباقة بنجاح');
     } catch (err: any) {
-      toast.error(err.message || 'فشل حذف الباقة (قد تكون مرتبطة باشتراكات قائمة)');
+      toast.error(err.message || 'فشل حذف الباقة');
     }
   };
 

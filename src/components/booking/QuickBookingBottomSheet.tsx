@@ -414,8 +414,8 @@ export function QuickBookingBottomSheet({
   }, [fetchPublicSettings]);
 
   const dateOptions = useMemo(() => {
-    return getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings);
-  }, [bookingSettings]);
+    return getUpcomingBookingDates(bookingSettings?.advanceBookingDays || 14, bookingSettings, [selectedService?.category]);
+  }, [bookingSettings, selectedService?.category]);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {

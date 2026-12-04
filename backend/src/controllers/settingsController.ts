@@ -1,3 +1,4 @@
+import { readBookingExceptions } from '../services/bookingExceptionService.js';
 import { Request, Response } from 'express';
 import { SystemSettings, ISystemSettings } from '../models/SystemSettings.js';
 import { Notification } from '../models/Notification.js';
@@ -191,6 +192,9 @@ export async function getPublicSettings(req: Request, res: Response): Promise<vo
     const version = (settings as any).updatedAt ? new Date((settings as any).updatedAt).getTime() : Date.now();
     // Return public-safe settings (appearance, branding, working hours info, contact, social, mobileExperience)
     const safeBooking = settings.booking ? { ...settings.booking } : {};
+    const closedBookingDates = (await readBookingExceptions())
+      .filter(rule => rule.mode === 'closed')
+      .map(({ date, scope }) => ({ date, scope }));
 
     res.setHeader('Cache-Control', 'no-store');
     const authoritativeSocial = await getAuthoritativeSocial(settings.social);
@@ -203,7 +207,7 @@ export async function getPublicSettings(req: Request, res: Response): Promise<vo
       mobileExperience: (settings as any).mobileExperience,
       contact: authoritativeContact,
       social: authoritativeSocial,
-      booking: safeBooking,
+      booking: { ...safeBooking, closedBookingDates },
       notifications: settings.notifications,
       updatedAt: (settings as any).updatedAt,
       version,

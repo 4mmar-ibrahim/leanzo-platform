@@ -50,9 +50,12 @@ export default function AdminBookingSettingsPage() {
   const [minNoticeHours, setMinNoticeHours] = useState('0');
   const [sameDayBooking, setSameDayBooking] = useState(true);
   const [workingDays, setWorkingDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
-  const [enableBreak, setEnableBreak] = useState(false);
-  const [breakStart, setBreakStart] = useState('14:00');
-  const [breakEnd, setBreakEnd] = useState('15:00');
+  const [breakDraft, setBreakDraft] = useState<{ enabled: boolean; start: string; end: string }>();
+  const workBreak = breakDraft ?? {
+    enabled: booking.enableBreak === true,
+    start: booking.breakStart ?? '',
+    end: booking.breakEnd ?? '',
+  };
 
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
@@ -73,9 +76,6 @@ export default function AdminBookingSettingsPage() {
       setMinNoticeHours((booking.minNoticeHours !== undefined ? booking.minNoticeHours : 0).toString());
       setSameDayBooking(booking.sameDayBooking ?? true);
       setWorkingDays(booking.workingDays || [0, 1, 2, 3, 4, 5, 6]);
-      setEnableBreak(booking.enableBreak === true);
-      setBreakStart(booking.breakStart || '14:00');
-      setBreakEnd(booking.breakEnd || '15:00');
     }
   }, [booking]);
 
@@ -103,12 +103,11 @@ export default function AdminBookingSettingsPage() {
     e.preventDefault();
     const normStart = normalizeTimeString(workingHoursStart);
     const normEnd = normalizeTimeString(workingHoursEnd);
-    const normBreakStart = breakStart.trim() ? normalizeTimeString(breakStart) : '';
-    const normBreakEnd = breakEnd.trim() ? normalizeTimeString(breakEnd) : '';
+    const { enabled: enableBreak, start: breakStart, end: breakEnd } = workBreak;
     const timePattern = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
     if (enableBreak && (
-      !timePattern.test(normBreakStart) || !timePattern.test(normBreakEnd) ||
-      normBreakStart >= normBreakEnd || normBreakStart < normStart || normBreakEnd > normEnd
+      !timePattern.test(breakStart) || !timePattern.test(breakEnd) ||
+      breakStart >= breakEnd || breakStart < normStart || breakEnd > normEnd
     )) {
       toast.error('حدد بداية ونهاية الاستراحة بالترتيب داخل ساعات العمل');
       return;
@@ -128,7 +127,7 @@ export default function AdminBookingSettingsPage() {
       sameDayBooking,
       workingDays,
       enableBreak,
-      ...(enableBreak ? { breakStart: normBreakStart, breakEnd: normBreakEnd } : {}),
+      ...(enableBreak ? { breakStart, breakEnd } : {}),
       holidays: booking.holidays || [],
       blockedDates: booking.blockedDates || [],
     };
@@ -137,6 +136,7 @@ export default function AdminBookingSettingsPage() {
     setSaving(false);
 
     if (success) {
+      setBreakDraft(undefined);
       addLog({
         adminName: currentAdmin?.name || 'Admin',
         adminRole: currentAdmin?.role || 'owner',
@@ -290,40 +290,48 @@ export default function AdminBookingSettingsPage() {
             <div className="flex items-center justify-between mb-2">
               <div>
                 <span className="text-xs font-bold text-slate-800 dark:text-slate-200">استراحة العمل اليومية (اختياري)</span>
-                <p className="text-[11px] text-slate-400">عند تفعيلها، يتم حجب المواعيد في فترة الاستراحة. عند تعطيلها، تصبح الفترة متاحة حسب الحجوزات الحالية.</p>
+                <p className="text-[11px] text-slate-400">اختار بداية ونهاية الاستراحة بتوقيت القاهرة، وبعدها احفظ الإعدادات لحجب الفترة من الحجز.</p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={enableBreak}
-                  onChange={(e) => setEnableBreak(e.target.checked)}
+                  checked={workBreak.enabled}
+                  aria-label="تفعيل استراحة العمل اليومية"
+                  disabled={saving}
+                  onChange={(e) => setBreakDraft({ ...workBreak, enabled: e.target.checked })}
                   className="sr-only peer"
                 />
                 <div className="w-9 h-5 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-500"></div>
               </label>
             </div>
 
-            {enableBreak && (
+            {workBreak.enabled && (
               <div className="grid grid-cols-2 gap-3 text-xs mt-3 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200/60 dark:border-slate-700/60 animate-in fade-in-50 duration-200">
                 <div>
-                  <label className="block font-semibold mb-1">بداية الاستراحة</label>
+                  <label htmlFor="work-break-start" className="block font-semibold mb-1">بداية الاستراحة</label>
                   <input
-                    type="text"
-                    value={breakStart}
-                    onChange={(e) => setBreakStart(e.target.value)}
+                    id="work-break-start"
+                    type="time"
+                    value={workBreak.start}
+                    onChange={(e) => setBreakDraft({ ...workBreak, start: e.target.value })}
                     dir="ltr"
-                    placeholder="14:00"
+                    step={60}
+                    required
+                    disabled={saving}
                     className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">نهاية الاستراحة</label>
+                  <label htmlFor="work-break-end" className="block font-semibold mb-1">نهاية الاستراحة</label>
                   <input
-                    type="text"
-                    value={breakEnd}
-                    onChange={(e) => setBreakEnd(e.target.value)}
+                    id="work-break-end"
+                    type="time"
+                    value={workBreak.end}
+                    onChange={(e) => setBreakDraft({ ...workBreak, end: e.target.value })}
                     dir="ltr"
-                    placeholder="15:00"
+                    step={60}
+                    required
+                    disabled={saving}
                     className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
                   />
                 </div>

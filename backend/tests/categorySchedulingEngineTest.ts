@@ -547,8 +547,15 @@ async function runCategorySchedulingEngineTests() {
           `The ${path} settings read preserves the enabled break after a partial update`);
       }
       assert((await createForCustomer('14:00')).status === 409, 'Admin booking is blocked during the enabled break');
+      const customBreak = await settingsRequest('admin', { breakStart: '16:15', breakEnd: '17:05' });
+      assert(customBreak.status === 200, 'Admin can move the break to a custom start and end minute');
+      const savedCustomBreak = (await settingsRequest('admin')).json.data.booking;
+      assert(savedCustomBreak.breakStart === '16:15' && savedCustomBreak.breakEnd === '17:05',
+        'The custom break survives reloading the settings');
+      assert((await createForCustomer('14:00')).status === 201, 'Moving the break releases its previous time');
+      assert((await createForCustomer('16:15')).status === 409, 'The exact new break interval is blocked');
       assert((await settingsRequest('admin', { enableBreak: false })).status === 200, 'Admin can disable the work break');
-      assert((await createForCustomer('14:00')).status === 201, 'Disabling the break makes the time bookable again');
+      assert((await createForCustomer('16:15')).status === 201, 'Disabling the break makes the custom time bookable again');
     } finally {
       await settingsRequest('admin', {
         enableBreak: originalBreak.enableBreak ?? false,
@@ -607,6 +614,103 @@ async function runCategorySchedulingEngineTests() {
     const subscription = (await subscriptionResponse.json() as any).data;
     const bookingAgainstVisit = await request('/admin/create', { ...bookingPayload, time: '17:00' }, adminHeaders);
     assert(bookingAgainstVisit.status === 409, 'A subscription visit blocks a conflicting admin booking');
+    const appointmentQuery = `bookingDateFrom=${testDate}&bookingDateTo=${testDate}&sortBy=date&sortOrder=asc`;
+    const appointments = await request(`/admin/all?${appointmentQuery}`, undefined, adminHeaders);
+    const listing = appointments.json.data.bookings as Array<{ id: string; date: string; scheduledStart: string }>;
+    assert(appointments.status === 200 && listing.some(row => row.id === guestBooking.id) &&
+      listing.every((row, index) => row.date === testDate &&
+        (index === 0 || listing[index - 1].scheduledStart <= row.scheduledStart)),
+      'Admin orders use the appointment date and sort by start time even when created on another day');
+    const listVisitsForDay = async (date: string) => {
+      const response = await fetch(`${baseUrl}/api/subscriptions/admin/visits/all?dateFrom=${date}&dateTo=${date}`,
+        { headers: adminHeaders });
+      assert(response.ok, 'Admin can query subscription visits by appointment range');
+      return (await response.json() as any).data.visits as Array<{ id: string; date: string }>;
+    };
+    const matchingVisits = await listVisitsForDay(testDate);
+    const otherVisits = await listVisitsForDay('2000-01-01');
+    assert(matchingVisits.some(row => row.id === subscription.visits[0].id) &&
+      matchingVisits.every(row => row.date === testDate) && !otherVisits.some(row => row.id === subscription.visits[0].id),
+      'Subscription visits obey the same appointment-date boundaries as normal orders');
+    const exceptionUrl = `${baseUrl}/api/settings/admin/booking-exceptions`;
+    const exceptionRequest = async (path: string, method: string, body?: object) => {
+      const response = await fetch(`${exceptionUrl}${path}`, {
+        method, headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      return { status: response.status, payload: await response.json() as any };
+    };
+    const ids: string[] = [];
+    const createException = async (rule: object) => {
+      const result = await exceptionRequest('', 'POST', { date: testDate, ...rule });
+      assert(result.status === 201, 'Admin can save an exception');
+      ids.push(result.payload.data.rule.id);
+      return result.payload.data;
+    };
+    try {
+      const anonymous = await fetch(exceptionUrl);
+      assert(anonymous.status === 401, 'Anonymous users cannot view or manage admin exceptions');
+      assert((await exceptionRequest('', 'POST', {
+        date: testDate, scope: 'all', mode: 'blocked', start: '18:00', end: '16:00',
+      })).status === 422, 'A reversed exception interval is rejected');
+      const preview = await exceptionRequest('/preview', 'POST', {
+        date: testDate, scope: 'car', mode: 'blocked', start: '15:30', end: '18:00',
+      });
+      assert(preview.status === 200 &&
+        preview.payload.data.affected.some((row: any) => row.id === guestBooking.id) &&
+        preview.payload.data.affected.some((row: any) => row.subscriptionId === subscription.id),
+        'Preview identifies affected ordinary bookings and subscription visits');
+      const block = await createException({ scope: 'car', mode: 'blocked', start: '15:30', end: '18:00' });
+      assert(block.affected.some((row: any) => row.id === guestBooking.id) &&
+        block.affected.some((row: any) => row.subscriptionId === subscription.id),
+        'Saving the exception returns the affected bookings again');
+      const carAvailability = await getAvailableSlots(testDate, tireWash.id);
+      assert(carAvailability.slots.some(slot => slot.start >= '18:00') &&
+        carAvailability.slots.every(slot => slot.end <= '15:30' || slot.start >= '18:00'),
+        'Availability skips the blocked interval, including services that would cross into it');
+      assert((await getAvailableSlots(testDate, homeClean.id)).slots.some(slot => slot.start >= '15:30' && slot.start < '18:00'),
+        'A car-only exception leaves home slots available');
+      assert((await request('/admin/create', { ...bookingPayload, time: '16:00' }, adminHeaders)).status === 409 &&
+        (await subscribe('16:00')).status === 409, 'Fresh admin bookings and subscription visits cannot bypass a saved exception');
+      const customerAttempt = await request('', { ...bookingPayload, time: '16:00' });
+      const moveIntoBlock = await request(`/${guestBooking.id}/reschedule`, { newDate: testDate, newTime: '16:00' }, guestHeaders);
+      assert(customerAttempt.status === 409 && moveIntoBlock.status === 409,
+        'Customer booking and rescheduling recheck the exception before writing');
+      const existingOrder = await prisma.booking.findUniqueOrThrow({ where: { id: guestBooking.id } });
+      const existingVisit = await prisma.subscriptionVisit.findUniqueOrThrow({ where: { id: subscription.visits[0].id } });
+      assert(existingOrder.scheduledStart === '15:00' && existingOrder.status === guestBooking.status &&
+        existingVisit.scheduledStart === '17:00' && existingVisit.status === subscription.visits[0].status,
+        'Existing reservations retain their appointment and status after the exception is saved');
+      assert((await exceptionRequest(`/${block.rule.id}`, 'PUT', {
+        date: testDate, scope: 'car', mode: 'blocked', start: '13:00', end: '14:00',
+      })).status === 200, 'An exception can be moved to a different interval');
+      const components = [{ serviceId: homeClean.id, category: 'home', duration: 60 },
+        { serviceId: tireWash.id, category: 'car', duration: 30 }];
+      const composite = await assertSlotAvailability({
+        dateStr: testDate, timeStr: '13:00', serviceId: homeClean.id,
+        serviceIds: [homeClean.id, tireWash.id], customDuration: 90, compositeServices: components,
+      });
+      assert(composite.scheduledEnd === '14:30', 'A mixed order can use the other category during the closure and start the restricted service at its end');
+      await exceptionRequest(`/${block.rule.id}`, 'DELETE');
+
+      const hours = await createException({ scope: 'all', mode: 'hours', start: '13:00', end: '19:00' });
+      const reduced = await getAvailableSlots(testDate, homeClean.id);
+      assert(reduced.slots.length > 0 && reduced.slots.every(slot => slot.start >= '13:00' && slot.end <= '19:00'),
+        'Shortened work hours apply to complete intervals in every category');
+      await exceptionRequest(`/${hours.rule.id}`, 'DELETE');
+
+      const closed = await createException({ scope: 'all', mode: 'closed' });
+      assert(!(await getAvailableSlots(testDate, carWash.id)).isDayAvailable &&
+        !(await getAvailableSlots(testDate, homeClean.id)).isDayAvailable,
+        'A full-day closure hides the date availability in both categories');
+      const publicSettings = await fetch(`${baseUrl}/api/settings/public`);
+      assert((await publicSettings.json() as any).data.booking.closedBookingDates.some((rule: any) =>
+        rule.date === testDate && rule.scope === 'all'), 'The public date-picker receives the exact closed date');
+      await exceptionRequest(`/${closed.rule.id}`, 'DELETE');
+      assert((await getAvailableSlots(testDate, homeClean.id)).isDayAvailable, 'Deleting the closure restores otherwise available slots');
+    } finally {
+      for (const id of ids) await exceptionRequest(`/${id}`, 'DELETE');
+    }
     await prisma.subscriptionVisit.deleteMany({ where: { subscriptionId: subscription.id } });
     await prisma.subscription.delete({ where: { id: subscription.id } });
     const durationAddon = await prisma.serviceAddon.upsert({
@@ -874,6 +978,66 @@ async function runCategorySchedulingEngineTests() {
       } finally {
         await prisma.subscriptionVisit.deleteMany({ where: { subscriptionId: raceSubscription.id } });
         await prisma.subscription.delete({ where: { id: raceSubscription.id } });
+      }
+
+      const cancellationFixture = await submitLiveSubscription('19:00', {
+        ...subscriptionHeaders, Authorization: `Bearer ${raceToken()}`,
+      });
+      assert(cancellationFixture.status === 201, 'Reserve a visit before removing the customer subscription');
+      const customerSub = (await cancellationFixture.json() as any).data;
+      const scheduledVisit = customerSub.visits[0];
+      const subscriptionApi = `${baseUrl}/api/subscriptions`;
+      const deleteHeaders = { Authorization: `Bearer ${generateAdminToken({
+        id: testAdmin.id, username: testAdmin.username, role: testAdmin.role,
+      })}` };
+      const sendDelete = (path: string) => fetch(`${subscriptionApi}${path}`, {
+        method: 'DELETE', headers: deleteHeaders,
+      });
+      const customerSubPath = `/admin/${customerSub.id}`;
+      try {
+        const pastId = randomUUID();
+        await prisma.subscriptionVisit.create({ data: {
+          id: pastId, subscriptionId: customerSub.id, customerId: subscriptionUser.id,
+          customerName: subscriptionUser.name, customerPhone: subscriptionUser.phone,
+          serviceId: carWash.id, visitIndex: 2, date: '2000-01-01', time: '10:00 – 11:00',
+          timeSlotStart: '10:00', scheduledStart: '10:00', scheduledEnd: '11:00',
+          serviceSnapshot: {}, address: {}, status: 'completed',
+        } });
+        const unusedPlan = await prisma.subscriptionPlan.create({ data: {
+          name: 'Unused test plan', serviceId: carWash.id, visitCount: 1, price: 150,
+        } });
+        assert((await sendDelete(`/admin/plans/${unusedPlan.id}`)).ok &&
+          !await prisma.subscriptionPlan.findUnique({ where: { id: unusedPlan.id } }),
+          'An unused plan is removed');
+        const planRemoval = await sendDelete(`/admin/plans/${plan.id}`);
+        assert(planRemoval.ok && (await planRemoval.json() as any).data.archived,
+          'A linked plan is archived while existing subscriptions are kept');
+        const planList = await fetch(`${subscriptionApi}/admin/plans`, { headers: deleteHeaders });
+        assert(planList.ok && !(await planList.json() as any).data.plans.some((item: any) => item.id === plan.id),
+          'The archived plan disappears from the admin catalog');
+        assert((await fetch(`${subscriptionApi}/plans/${plan.id}`)).status === 404,
+          'The archived plan is unavailable through its public detail URL');
+        assert(!(await getAvailableSlots(liveDay, tireWash.id)).slots.some(slot => slot.start === '19:00'),
+          'Archiving the plan leaves the existing customer visit reserved');
+        await prisma.subscriptionVisit.update({ where: { id: scheduledVisit.id }, data: { status: 'in_progress' } });
+        assert((await sendDelete(customerSubPath)).status === 409, 'Deleting a subscription with an ongoing visit is blocked');
+        await prisma.subscriptionVisit.update({ where: { id: scheduledVisit.id }, data: { status: 'confirmed' } });
+
+        const deleted = await sendDelete(customerSubPath);
+        assert(deleted.ok && (await sendDelete(customerSubPath)).ok,
+          'Admin removal cancels the customer subscription and can be safely retried');
+        const stored = await prisma.subscription.findUniqueOrThrow({
+          where: { id: customerSub.id }, include: { visits: true },
+        });
+        assert(stored.status === 'cancelled' && !stored.autoRenew &&
+          stored.visits.some(visit => visit.id === pastId && visit.status === 'completed') &&
+          stored.visits.some(visit => visit.id === scheduledVisit.id && visit.status === 'cancelled' && visit.cancelledAt),
+          'Completed visits are kept and the reserved visit is cancelled with renewal disabled');
+        assert((await getAvailableSlots(liveDay, tireWash.id)).slots.some(slot => slot.start === '19:00'),
+          'Cancelling the customer subscription frees the reserved visit');
+      } finally {
+        await prisma.subscription.delete({ where: { id: customerSub.id } });
+        await prisma.subscriptionPlan.update({ where: { id: plan.id }, data: { status: 'active' } });
       }
 
     } finally {

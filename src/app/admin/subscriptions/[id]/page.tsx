@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect, use } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { DeleteSubscriptionButton } from '@/components/admin/subscriptions/DeleteSubscriptionButton';
 import {
   Sparkles,
   ArrowRight,
@@ -29,6 +31,7 @@ import { toast } from 'sonner';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 
 export default function AdminSubscriptionDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const router = useRouter();
   const resolvedParams = use(params);
   const subscriptionId = resolvedParams.id;
 
@@ -220,8 +223,10 @@ export default function AdminSubscriptionDetailPage({ params }: { params: Promis
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <DeleteSubscriptionButton id={sub.id} onDeleted={() => router.push('/admin/subscriptions')} />
           <button
+            disabled={sub.status === 'cancelled'}
             onClick={() => setActiveModal('status')}
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-bold bg-primary text-white hover:bg-primary/90 transition shadow-sm"
           >

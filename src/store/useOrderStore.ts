@@ -16,7 +16,7 @@ interface OrderState {
   setOrders: (orders: Order[]) => void;
   addOrder: (order: Order) => void;
   fetchMyOrders: () => Promise<Order[]>;
-  fetchAdminOrders: (params?: any) => Promise<Order[]>;
+  fetchAdminOrders: (params?: any, options?: { allPages?: boolean }) => Promise<Order[]>;
   updateOrderStatus: (orderId: string, status: OrderStatus, note?: string, actor?: string) => void;
   updateOrderStatusApi: (orderId: string, status: OrderStatus, note?: string, approveCancellationRequest?: boolean) => Promise<Order>;
   assignTechnician: (orderId: string, technician: Technician) => void;
@@ -127,6 +127,8 @@ const statusLabels: Record<OrderStatus, CustomerStatusNotifMeta> = {
   },
 };
 
+let adminOrdersRequest = 0;
+
 export const useOrderStore = create<OrderState>()(
   persist(
     (set, get) => ({
@@ -182,12 +184,22 @@ export const useOrderStore = create<OrderState>()(
         }
       },
 
-      fetchAdminOrders: async (params?: any) => {
+      fetchAdminOrders: async (params, { allPages = false } = {}) => {
+        const requestId = ++adminOrdersRequest;
         set({ isLoading: true });
         try {
-          const res = await cleanzoApi.admin.getOrders(params);
+          const query = allPages ? { ...params, page: 1, limit: 100 } : params;
+          const res = await cleanzoApi.admin.getOrders(query);
+          const bookings = [...(res?.bookings || [])];
+          if (allPages) {
+            for (let page = 2; page <= res?.pagination?.pages && requestId === adminOrdersRequest; page++) {
+              const next = await cleanzoApi.admin.getOrders({ ...query, page });
+              bookings.push(...next.bookings);
+            }
+          }
+          if (requestId !== adminOrdersRequest) return get().orders;
           if (res && Array.isArray(res.bookings)) {
-            const mapped = res.bookings.map((b: any) => ({
+            const mapped = bookings.map((b: any) => ({
               ...b,
               service: b.service || b.serviceSnapshot || {
                 id: b.serviceId || 'srv-unknown',
@@ -205,7 +217,7 @@ export const useOrderStore = create<OrderState>()(
           console.warn('[useOrderStore] Could not fetch admin bookings from API, keeping current state:', err);
           return get().orders;
         } finally {
-          set({ isLoading: false });
+          if (requestId === adminOrdersRequest) set({ isLoading: false });
         }
       },
 
