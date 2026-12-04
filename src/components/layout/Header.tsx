@@ -160,20 +160,20 @@ export function Header() {
           {/* ========================================================= */}
           {/* 1. BRAND MODULE (المستطيل الأول: الشعار والهوية) */}
           {/* ========================================================= */}
-          <div className="flex items-center shrink-0">
+          <div className="flex min-w-0 max-w-full items-center lg:shrink-0">
             <Link
               href="/"
               aria-label={logoText}
-              className="group flex items-center justify-center py-1 transition-transform duration-200 hover:opacity-95 shrink-0 select-none"
+              className="group flex min-w-0 max-w-full items-center justify-center py-1 transition-transform duration-200 hover:opacity-95 select-none lg:shrink-0"
             >
-              <div className="relative h-8 sm:h-9 xl:h-10 w-auto flex items-center justify-center shrink-0">
+              <div className="relative flex h-8 min-w-0 max-w-full items-center justify-center sm:h-9 xl:h-10 lg:shrink-0">
                 {settingsVersion === null ? (
                   <div className="h-7 w-20 rounded-lg bg-slate-200/40 dark:bg-slate-800/40 animate-pulse" />
                 ) : branding?.logoUrl ? (
                   <img
                     src={normalizeMediaUrl(branding.logoUrl, settingsVersion)}
                     alt={logoText}
-                    className="h-full w-auto max-h-8 sm:max-h-9 xl:max-h-10 object-contain transition-transform duration-200 group-hover:scale-105"
+                    className="h-full w-auto max-w-full object-contain transition-transform duration-200 lg:group-hover:scale-105"
                     onError={(event) => { event.currentTarget.style.visibility = 'hidden'; }}
                     onLoad={(event) => { event.currentTarget.style.visibility = ''; }}
                   />

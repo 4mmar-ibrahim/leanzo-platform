@@ -38,6 +38,9 @@ import { apiGet } from '@/lib/api';
 import { Order, OrderStatus } from '@/types';
 import { generateOfficialInvoiceHtml, printHtmlDocument } from '@/lib/printUtils';
 import { findConflictingOrder, formatReservationSchedule } from '@/lib/bookingEngine';
+import { Button } from '@/components/ui/Button';
+import { AdminBookingBadge } from '@/components/admin/orders/AdminBookingBadge';
+import { EditBookingServices } from '@/components/orders/EditBookingServices';
 import { RescheduleModal } from '@/components/orders/RescheduleModal';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -59,6 +62,7 @@ export default function AdminOrderDetailPage() {
   const canEditOrders = useAdminStore((s) => s.canEdit('orders'));
   const addLog = useActivityLogStore((s) => s.addLog);
 
+  const [isEditServicesOpen, setIsEditServicesOpen] = useState(false);
   const [order, setOrder] = useState<Order | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -446,6 +450,10 @@ export default function AdminOrderDetailPage() {
                 : order.status}
             </span>
           </div>
+          <AdminBookingBadge createdVia={order.metadata?.createdVia} />
+          {order.metadata?.editedByAdminAt && (
+            <span className="mt-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل بواسطة الإدارة</span>
+          )}
           <p className="text-xs text-slate-400 mt-1">
             الخدمة: {order.service?.title || (order as any).serviceSnapshot?.title || 'خدمة كلينزو'} (
             {getCategoryDisplayName(computeOrderCategory(order), true)})
@@ -454,6 +462,11 @@ export default function AdminOrderDetailPage() {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
+          {canEditOrders && !['in_progress', 'completed', 'cancelled'].includes(order.status) && (
+            <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setIsEditServicesOpen(true)}>
+              تعديل الخدمات
+            </Button>
+          )}
           {/* Step 1: Pending -> تأكيد الطلب */}
           {order.status === 'pending' && (
             <button
@@ -1241,6 +1254,10 @@ export default function AdminOrderDetailPage() {
         </div>
       )}
 
+      {isEditServicesOpen && (
+        <EditBookingServices order={order} isAdmin onClose={() => setIsEditServicesOpen(false)}
+          onSaved={updated => { setOrder(updated); toast.success('تم تعديل خدمات الحجز'); }} />
+      )}
       {order && (
         <RescheduleModal
           isAdmin

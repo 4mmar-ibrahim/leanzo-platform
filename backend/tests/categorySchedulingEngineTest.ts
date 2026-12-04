@@ -484,6 +484,7 @@ async function runCategorySchedulingEngineTests() {
       return { status: response.status, json: await response.json() as any };
     };
     const bookingPayload = {
+      createdVia: 'admin', metadata: { createdVia: 'admin' },
       serviceId: carWash.id, category: 'car', date: testDate, time: '15:00',
       guestName: 'عميل اختبار الحجز', guestPhone: '01012345678', saveAddress: false,
       address: { governorateId: testLocation.id, cityId: 'scheduling-city', area: 'منطقة تجريبية' },
@@ -496,6 +497,7 @@ async function runCategorySchedulingEngineTests() {
     assert([first.status, retry.status].sort().join(',') === '200,201', 'Concurrent HTTP retry returns one creation and one replay');
     assert(first.json.data.id === retry.json.data.id, 'Retries return the same persisted booking');
     const guestBooking = first.json.data;
+    assert(guestBooking.metadata.createdVia === 'customer', 'Customer-supplied admin booking origin is ignored');
     const guestHeaders = { 'X-Booking-Access': guestBooking.bookingAccess };
     const adminHeaders = { Authorization: `Bearer ${adminToken}` };
     const adminConflict = await request('/admin/create', { ...bookingPayload, serviceId: tireWash.id }, adminHeaders);
@@ -755,6 +757,8 @@ async function runCategorySchedulingEngineTests() {
     assert(afterApproval.json.data.status === 'cancelled', 'Tracking shows the approved cancellation');
     const adminCreated = await request('/admin/create', { ...bookingPayload, time: '16:00' }, adminHeaders);
     assert(adminCreated.status === 201, 'Admin can book a slot released by guest cancellation');
+    assert(adminCreated.json.data.metadata.createdVia === 'admin',
+      'A booking created through the admin endpoint records its trusted origin');
 
     const adminBookingPath = `/admin/${adminCreated.json.data.id}`;
     const notes = 'ملاحظات الطلب من لوحة الإدارة';
@@ -789,6 +793,79 @@ async function runCategorySchedulingEngineTests() {
       : await request('', otherPayload, secondDiscountKey);
     assert(discountReplay.status === 200 && discountReplay.json.data.id === acceptedDiscounts[0].json.data.id,
       'A successful booking can be replayed after its coupon is exhausted');
+
+    const editCoupon = await prisma.coupon.create({
+      data: { code: `EDIT${randomUUID().slice(0, 8).toUpperCase()}`, discountType: 'fixed', discountValue: 10,
+        startDate: '2000-01-01', endDate: '2099-12-31', totalUsageLimit: 1 },
+    });
+    const sameCategory = [{ serviceId: carPolish.id }, { serviceId: tireWash.id }];
+    const mixedServices = [{ serviceId: carPolish.id }, { serviceId: homeClean.id }];
+    const editable = await request('', {
+      ...bookingPayload, date: regressionDate, time: '18:00', promoCode: editCoupon.code, services: sameCategory,
+    });
+    assert(editable.status === 201 && editable.json.data.serviceSnapshot.services.length === 2,
+      'A customer can create one request containing two services from the same category');
+    const editableId = editable.json.data.id;
+    const editablePath = `/${editableId}/services`;
+    const editableHeaders = { 'X-Booking-Access': editable.json.data.bookingAccess };
+    try {
+      const unauthorized = await request(editablePath, { services: mixedServices }, {}, 'PATCH');
+      assert(unauthorized.status === 403, 'Editing requires the customer ownership or the booking access token');
+      const homeBlock = await request('/admin/create', {
+        ...bookingPayload, date: regressionDate, time: '18:45', serviceId: homeClean.id, category: 'home',
+      }, adminHeaders);
+      assert(homeBlock.status === 201, 'An independent home service can reserve time while the car order runs');
+      const selection = encodeURIComponent(JSON.stringify(mixedServices));
+      const availability = await fetch(`${baseUrl}/api/availability?date=${regressionDate}&serviceId=${carPolish.id}&excludeBookingId=${editableId}&selection=${selection}`);
+      assert(availability.ok && !(await availability.json() as any).data.slots.some((slot: any) => slot.start === '18:00'),
+        'Live availability hides mixed slots when a later segment conflicts in the other category');
+      const conflictingEdit = await request(editablePath, { services: mixedServices }, editableHeaders, 'PATCH');
+      assert(conflictingEdit.status === 409 &&
+        (await prisma.booking.findUniqueOrThrow({ where: { id: editableId } })).category === 'car',
+        'A conflicting service edit rolls back without changing the original reservation');
+      await prisma.booking.delete({ where: { id: homeBlock.json.data.id } });
+
+      const quote = await request(editablePath, { services: mixedServices, preview: true }, editableHeaders, 'PATCH');
+      assert(quote.status === 200 && quote.json.data.preview && quote.json.data.scheduledStart === '18:00',
+        'Customer can preview a mixed-category edit, retaining the original appointment start');
+      const previewRecord = await prisma.booking.findUniqueOrThrow({ where: { id: editableId } });
+      assert(previewRecord.category === 'car', 'Preview does not write booking changes');
+      const mixedEdit = await request(editablePath, { services: mixedServices }, editableHeaders, 'PATCH');
+      assert(mixedEdit.status === 200 && mixedEdit.json.data.category === 'mixed' &&
+        mixedEdit.json.data.finalPrice === quote.json.data.finalPrice &&
+        mixedEdit.json.data.serviceSnapshot.services.length === 2 &&
+        mixedEdit.json.data.scheduledEnd === quote.json.data.scheduledEnd,
+        'Pending customers can save mixed services with server-calculated price and time');
+      assert(await prisma.couponUsage.count({ where: { orderId: editableId, couponId: editCoupon.id } }) === 1 &&
+        (await prisma.coupon.findUniqueOrThrow({ where: { id: editCoupon.id } })).currentUsageCount === 1,
+        'The existing coupon redemption is reused without consuming an extra use');
+      const confirmed = await request(`/admin/${editableId}/status`, { status: 'confirmed' }, adminHeaders, 'PUT');
+      assert(confirmed.status === 200, 'Admin confirms the edited booking');
+      const blockedEdit = await request(editablePath, { services: sameCategory }, editableHeaders, 'PATCH');
+      assert(blockedEdit.status === 409 && blockedEdit.json.code === 'BOOKING_EDIT_REQUIRES_ADMIN',
+        'Customers must contact admin to edit a confirmed booking');
+      const adminEdit = await request(`/admin${editablePath}`, {
+        services: [{ serviceId: homeClean.id }], removeCoupon: true,
+      }, adminHeaders, 'PATCH');
+      assert(adminEdit.status === 200 && adminEdit.json.data.status === 'confirmed' &&
+        adminEdit.json.data.metadata.editedByAdminAt && adminEdit.json.data.category === 'home' &&
+        adminEdit.json.data.serviceSnapshot.services.length === 1,
+        'Admin can remove a service from a confirmed booking and a persistent edited marker is set');
+      assert(await prisma.couponUsage.count({ where: { orderId: editableId, couponId: editCoupon.id } }) === 0,
+        'Explicit coupon removal releases its redemption atomically');
+      const staleEdit = await request(`/admin${editablePath}`, {
+        services: sameCategory, updatedAt: mixedEdit.json.data.updatedAt,
+      }, adminHeaders, 'PATCH');
+      assert(staleEdit.status === 409, 'A stale edit cannot overwrite a newer booking revision');
+      const refill = await request('/admin/create', {
+        ...bookingPayload, date: regressionDate, time: '18:00', serviceId: carPolish.id,
+      }, adminHeaders);
+      assert(refill.status === 201, 'Removing the car service makes that resource available immediately');
+      await prisma.booking.delete({ where: { id: refill.json.data.id } });
+    } finally {
+      await prisma.booking.delete({ where: { id: editableId } });
+      await prisma.coupon.delete({ where: { id: editCoupon.id } });
+    }
 
     // Use a fixed Cairo clock to test late cancellation without depending on run time.
     const liveDay = '2026-12-09';

@@ -45,7 +45,9 @@ export async function validateCoupon(
   code: string,
   orderTotal: number,
   customerPhone?: string,
-  serviceId?: string
+  serviceId?: string,
+  existingOrderId?: string,
+  serviceIds?: string[]
 ): Promise<CouponValidationResult> {
   if (!code || !code.trim()) {
     throw new CouponValidationError('يرجى إدخال كود الكوبون', 'EMPTY_CODE');
@@ -82,7 +84,10 @@ export async function validateCoupon(
       );
     }
 
-    if (offer.usageLimit && (offer.usageCount || 0) >= offer.usageLimit) {
+    const existingUse = existingOrderId ? await prisma.offerUsage.findFirst({
+      where: { orderId: existingOrderId, offerId: offer.id, customerPhone: normalizePhone(customerPhone) },
+    }) : null;
+    if (!existingUse && offer.usageLimit && (offer.usageCount || 0) >= offer.usageLimit) {
       throw new CouponValidationError(
         `تم استنفاد الحد الأقصى المسموح به لاستخدام هذا العرض الترويجي (${offer.usageLimit} مستخدم)`,
         'OFFER_USAGE_LIMIT_REACHED',
@@ -92,7 +97,7 @@ export async function validateCoupon(
 
     const phone = normalizePhone(customerPhone);
     const customerUsageCount = phone ? await prisma.offerUsage.count({ where: { offerId: offer.id, customerPhone: phone } }) : 0;
-    if (customerUsageCount > 0) {
+    if (!existingUse && customerUsageCount > 0) {
       throw new CouponValidationError('تم استخدام هذا العرض من قبل لهذا الرقم', 'CUSTOMER_LIMIT_REACHED', 400);
     }
 
@@ -152,7 +157,7 @@ export async function validateCoupon(
     serviceId &&
     coupon.applicableServiceIds &&
     coupon.applicableServiceIds.length > 0 &&
-    !coupon.applicableServiceIds.includes(serviceId)
+    (serviceIds?.length ? serviceIds : [serviceId]).some(id => !coupon.applicableServiceIds.includes(id))
   ) {
     throw new CouponValidationError(
       'هذا الكوبون غير مخصص للخدمة المحددة',
@@ -171,7 +176,10 @@ export async function validateCoupon(
   }
 
   // 5. Total Usage Limit Check
-  if (coupon.currentUsageCount >= coupon.totalUsageLimit) {
+  const existingUse = existingOrderId ? await prisma.couponUsage.findFirst({
+    where: { orderId: existingOrderId, couponId: coupon.id, customerPhone: normalizePhone(customerPhone) },
+  }) : null;
+  if (!existingUse && coupon.currentUsageCount >= coupon.totalUsageLimit) {
     throw new CouponValidationError(
       'تم استنفاد الحد الأقصى المتاح لاستخدام هذا الكوبون بالكامل',
       'COUPON_EXHAUSTED',
@@ -189,7 +197,7 @@ export async function validateCoupon(
       customerPhone: cleanPhone,
     });
 
-    if (customerUsageCount >= coupon.perCustomerLimit) {
+    if (!existingUse && customerUsageCount >= coupon.perCustomerLimit) {
       throw new CouponValidationError(
         `لقد استنفدت الحد المسموح لك لاستخدام هذا الكوبون (${coupon.perCustomerLimit} ${
           coupon.perCustomerLimit === 1 ? 'مرة واحدة' : 'مرات'

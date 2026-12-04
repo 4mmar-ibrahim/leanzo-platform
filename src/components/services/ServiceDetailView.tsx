@@ -51,7 +51,7 @@ interface ServiceDetailViewProps {
 export function ServiceDetailView({ serviceId, expectedCategory }: ServiceDetailViewProps) {
   const router = useRouter();
   const { t, locale, direction } = useLocaleStore();
-  const { selectService, selectPackage, toggleAddon, clearAddons } = useBookingStore();
+  const { addService, selectPackageForService, toggleAddonForService } = useBookingStore();
   const isAr = locale === 'ar';
   const ArrowIcon = direction === 'rtl' ? ArrowLeft : ArrowRight;
 
@@ -191,11 +191,16 @@ export function ServiceDetailView({ serviceId, expectedCategory }: ServiceDetail
 
   const handleBookService = () => {
     if (!service) return;
-    selectService(service);
-    selectPackage(selectedPkg);
-    clearAddons();
-    selectedAddonsList.forEach((a) => toggleAddon(a));
-    router.push(`/booking?category=${service.category}&serviceId=${service.id}`);
+    addService(service);
+    selectPackageForService(service.id, selectedPkg);
+    const current = useBookingStore.getState().selectedServices.find(item => item.service.id === service.id);
+    current?.selectedAddons.forEach(addon => {
+      if (!selectedAddonsList.some(selected => selected.id === addon.id)) toggleAddonForService(service.id, addon);
+    });
+    selectedAddonsList.forEach(addon => {
+      if (!current?.selectedAddons.some(existing => existing.id === addon.id)) toggleAddonForService(service.id, addon);
+    });
+    router.push(`/booking?category=${service.category}&step=1`);
   };
 
   const handleShare = () => {

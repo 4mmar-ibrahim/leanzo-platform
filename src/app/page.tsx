@@ -21,5 +21,9 @@ async function getPublishedHomeHero() {
 }
 
 export default async function HomePage() {
-  return <HomePageClient publishedHero={await getPublishedHomeHero()} />;
+  return (
+    <div data-home-page className="w-full min-w-0 max-w-full overflow-x-clip">
+      <HomePageClient publishedHero={await getPublishedHomeHero()} />
+    </div>
+  );
 }

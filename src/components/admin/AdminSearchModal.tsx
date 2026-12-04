@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Search,
@@ -8,7 +8,6 @@ import {
   ShoppingBag,
   Users,
   Sparkles,
-  Tag,
   HardHat,
   ArrowLeft,
 } from 'lucide-react';
@@ -42,20 +41,29 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
   const canViewOffers = hasPermission(currentAdmin, 'offers.view');
   const canViewTechnicians = hasPermission(currentAdmin, 'orders.view');
 
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        if (open) onClose();
-        else onClose(); // parent handles toggle
-      }
-      if (e.key === 'Escape') {
-        onClose();
-      }
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+
+    const viewport = window.visualViewport;
+    const syncViewport = () => {
+      if (!viewport) return;
+      dialog.style.top = `${viewport.offsetTop}px`;
+      dialog.style.height = `${viewport.height}px`;
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+    syncViewport();
+    viewport?.addEventListener('resize', syncViewport);
+    viewport?.addEventListener('scroll', syncViewport);
+
+    return () => {
+      viewport?.removeEventListener('resize', syncViewport);
+      viewport?.removeEventListener('scroll', syncViewport);
+      dialog.close();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -118,44 +126,45 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
-      <div
-        className="w-full max-w-2xl bg-white dark:bg-[#072540] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-[#133B61] overflow-hidden flex flex-col max-h-[80vh] transition-colors"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Search Header */}
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-100 dark:border-[#133B61] bg-slate-50/80 dark:bg-[#041728]/70">
-          <Search className="w-5 h-5 text-[#0866C6] shrink-0" />
+    <dialog
+      ref={dialogRef}
+      aria-label="بحث لوحة الأدمن"
+      dir="rtl"
+      className="fixed inset-x-0 top-0 m-0 h-dvh max-h-none w-full max-w-none overflow-hidden bg-transparent p-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:p-4 sm:pt-20 backdrop:bg-slate-950/60 backdrop:backdrop-blur-xs"
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      <div className="mx-auto flex max-h-full min-w-0 w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-[#133B61] dark:bg-[#072540]">
+        <div className="flex shrink-0 items-center gap-1.5 border-b border-slate-100 bg-slate-50/80 px-2 py-2 sm:gap-3 sm:px-4 dark:border-[#133B61] dark:bg-[#041728]/70">
+          <Search className="size-5 shrink-0 text-[#0866C6]" aria-hidden="true" />
           <input
-            type="text"
+            type="search"
+            aria-label="ابحث في الطلبات والعملاء والخدمات"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ابحث برقم الطلب، اسم العميل، رقم الهاتف، اسم الخدمة، الفني..."
-            className="flex-1 bg-transparent border-none outline-hidden text-sm text-[#07345C] dark:text-white placeholder:text-slate-400 font-medium"
+            placeholder="رقم الطلب، الاسم أو الهاتف"
+            className="min-h-11 min-w-0 flex-1 border-none bg-transparent px-1 text-base font-medium text-[#07345C] outline-hidden placeholder:text-slate-500 sm:text-sm dark:text-white dark:placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden"
             autoFocus
           />
           {query && (
-            <button
-              onClick={() => setQuery('')}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-white p-1"
-            >
-              <X className="w-4 h-4" />
+            <button type="button" aria-label="مسح البحث"
+              onClick={() => { setQuery(''); dialogRef.current?.querySelector('input')?.focus(); }}
+              className="grid size-11 shrink-0 place-items-center rounded-xl text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-[#133B61]">
+              <X className="size-4" aria-hidden="true" />
             </button>
           )}
-          <button
-            onClick={onClose}
-            className="text-xs px-2 py-1 rounded-md bg-slate-200/80 dark:bg-[#0A2E50] text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-[#133B61] font-mono"
-          >
-            Esc
+          <button type="button" onClick={onClose} aria-label="إغلاق البحث"
+            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-slate-200/80 px-2 text-slate-700 hover:bg-slate-300 dark:bg-[#0A2E50] dark:text-slate-200 dark:hover:bg-[#133B61]">
+            <X className="size-5" aria-hidden="true" />
+            <kbd className="hidden font-mono text-xs sm:inline" aria-hidden="true">Esc</kbd>
           </button>
         </div>
 
-        {/* Search Content */}
-        <div className="overflow-y-auto p-4 space-y-4 flex-1">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 sm:p-4" aria-live="polite">
           {!query.trim() && (
             <div className="text-center py-8 text-slate-400">
               <p className="text-xs">ابدأ بالكتابة للبحث الفوري في قاعدة بيانات كلينزو.</p>
-              <div className="flex items-center justify-center gap-2 mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center justify-center gap-2 mt-3 text-[11px] text-slate-500 dark:text-slate-400">
                 <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">رقم طلب</span>
                 <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">عميل</span>
                 <span className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">خدمة</span>
@@ -166,7 +175,7 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
 
           {query.trim() && !hasResults && (
             <div className="text-center py-8 text-slate-400">
-              <p className="text-xs">لا توجد نتائج مطابقة لـ &quot;{query}&quot;</p>
+              <p className="break-all text-xs">لا توجد نتائج مطابقة لـ &quot;{query}&quot;</p>
             </div>
           )}
 
@@ -179,17 +188,18 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
               </div>
               <div className="space-y-1">
                 {filteredOrders.map((o) => (
-                  <div
+                  <button
+                    type="button"
                     key={o.id}
                     onClick={() => navigateTo(`/admin/orders/${o.id}`)}
-                    className="flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
+                    className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl p-2.5 text-start hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
                   >
-                    <div>
-                      <p className="text-xs font-bold text-[#07345C] dark:text-white">{o.id}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{o.service.title} — {o.date} {o.time}</p>
-                    </div>
+                    <span className="min-w-0 break-words">
+                      <span className="block text-xs font-bold text-[#07345C] dark:text-white">{o.id}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{o.service.title} — {o.date} {o.time}</span>
+                    </span>
                     <span className="text-xs font-bold text-[#0866C6] dark:text-sky-400">{o.finalPrice} ج.م</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -204,17 +214,18 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
               </div>
               <div className="space-y-1">
                 {filteredCustomers.map((c) => (
-                  <div
+                  <button
+                    type="button"
                     key={c.id}
                     onClick={() => navigateTo(`/admin/customers/${c.id}`)}
-                    className="flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
+                    className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl p-2.5 text-start hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
                   >
-                    <div>
-                      <p className="text-xs font-bold text-[#07345C] dark:text-white">{c.name}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{c.phone} — {c.ordersCount} طلبات</p>
-                    </div>
+                    <span className="min-w-0 break-words">
+                      <span className="block text-xs font-bold text-[#07345C] dark:text-white">{c.name}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{c.phone} — {c.ordersCount} طلبات</span>
+                    </span>
                     <ArrowLeft className="w-4 h-4 text-slate-400" />
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -229,17 +240,18 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
               </div>
               <div className="space-y-1">
                 {filteredServices.map((s) => (
-                  <div
+                  <button
+                    type="button"
                     key={s.id}
                     onClick={() => navigateTo(`/admin/services/${s.id}`)}
-                    className="flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
+                    className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl p-2.5 text-start hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
                   >
-                    <div>
-                      <p className="text-xs font-bold text-[#07345C] dark:text-white">{s.title}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{s.category === 'car' ? 'خدمات السيارات' : 'خدمات المنازل'}</p>
-                    </div>
+                    <span className="min-w-0 break-words">
+                      <span className="block text-xs font-bold text-[#07345C] dark:text-white">{s.title}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{s.category === 'car' ? 'خدمات السيارات' : 'خدمات المنازل'}</span>
+                    </span>
                     <span className="text-xs font-bold text-[#07345C] dark:text-slate-200">{s.price} ج.م</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -254,23 +266,24 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
               </div>
               <div className="space-y-1">
                 {filteredTechnicians.map((t) => (
-                  <div
+                  <button
+                    type="button"
                     key={t.id}
                     onClick={() => navigateTo(`/admin/technicians`)}
-                    className="flex items-center justify-between p-2.5 rounded-xl hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
+                    className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl p-2.5 text-start hover:bg-slate-100/80 dark:hover:bg-[#0A2E50]/70 cursor-pointer transition-colors"
                   >
-                    <div>
-                      <p className="text-xs font-bold text-[#07345C] dark:text-white">{t.name}</p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.specialty} — تقييم {t.rating} ⭐</p>
-                    </div>
+                    <span className="min-w-0 break-words">
+                      <span className="block text-xs font-bold text-[#07345C] dark:text-white">{t.name}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{t.specialty} — تقييم {t.rating} ⭐</span>
+                    </span>
                     <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{t.status}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

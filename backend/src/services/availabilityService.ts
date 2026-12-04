@@ -382,19 +382,19 @@ export function extractBookingResourceIntervals(
   if (subServices && subServices.length > 1) {
     // Sequential execution schedule for composite order
     let cursor = bStart;
-    for (const item of subServices) {
+    for (const [index, item] of subServices.entries()) {
       const itemCat =
-        normalizeCategory(item.category) ||
         (item.serviceId ? serviceToCatMap.get(item.serviceId) : undefined) ||
         (item.id ? serviceToCatMap.get(item.id) : undefined) ||
+        normalizeCategory(item.category) ||
         normalizeCategory(record.category) ||
         'car';
       const itemDuration = Number(item.duration) || Math.floor(bDuration / subServices.length) || 30;
       const itemStart = cursor;
-      const itemEnd = cursor + itemDuration;
+      const itemEnd = index === subServices.length - 1 ? bEnd : Math.min(bEnd, cursor + itemDuration);
       cursor = itemEnd;
 
-      if (itemCat === targetCategory) {
+      if (itemCat === targetCategory && itemEnd > itemStart) {
         results.push({
           start: itemStart,
           end: itemEnd,
@@ -950,7 +950,31 @@ export async function getAvailableSlots(
   }
   const occupiedIntervals: DetailedInterval[] = [];
 
-  for (const b of allBookings) {
+  const compositeWindows: Array<{ after: number; before: number }> = [];
+  const useComposite = Boolean(components && components.length > 1);
+  if (useComposite && components) {
+    let offset = 0;
+    const reservations = [
+      ...allBookings.filter(booking => booking.id !== excludeBookingId),
+      ...await SubscriptionVisit.find({ date: dateStr }),
+    ];
+    for (const [index, item] of components.entries()) {
+      const scope = serviceToCatMap.get(item.serviceId) || await mapCategoryCanonical(item.category) || targetCategory || 'car';
+      const itemDuration = index === components.length - 1
+        ? timing.totalOccupiedMinutes - offset : Number(item.duration) || 30;
+      for (const reservation of reservations) {
+        for (const interval of extractBookingResourceIntervals(reservation, scope, serviceToCatMap)) {
+          const end = occupiedUntil(reservation, dateStr, interval.start, interval.end);
+          if (end > interval.start) {
+            compositeWindows.push({ after: interval.start - offset - itemDuration, before: end - offset });
+          }
+        }
+      }
+      offset += itemDuration;
+    }
+  }
+
+  for (const b of useComposite ? [] : allBookings) {
     if (excludeBookingId && (b.id === excludeBookingId || String(b._id) === excludeBookingId)) {
       continue;
     }
@@ -977,7 +1001,7 @@ export async function getAvailableSlots(
   }
 
   // 5.1 Fetch all confirmed/active subscription visits on this date
-  const allVisits = await SubscriptionVisit.find({ date: dateStr }).select(
+  const allVisits = useComposite ? [] : await SubscriptionVisit.find({ date: dateStr }).select(
     'id status scheduledStart scheduledEnd timeSlotStart time duration serviceDurationMinutes travelTimeMinutes totalOccupiedMinutes cancelledAt timeline assignedTechnicianId serviceId serviceSnapshot category metadata'
   );
 
@@ -1018,6 +1042,7 @@ export async function getAvailableSlots(
     occupiedIntervals.push({ ...interval, type: 'booking', reason: 'الفترة مغلقة باستثناء من جدول العمل' });
   }
 
+  const restrictedStarts = [...exceptions.componentWindows, ...compositeWindows];
   const workStartMin = timeStringToMinutes(settings.workingHoursStart);
   const workEndMin = timeStringToMinutes(settings.workingHoursEnd);
 
@@ -1080,7 +1105,7 @@ export async function getAvailableSlots(
   for (const block of freeBlocks) {
     let slotCursor = Math.ceil(Math.max(block.start, earliestAllowedMinutes));
     while (slotCursor + requiredDuration <= block.end) {
-      const closed = exceptions.componentWindows.find(window => slotCursor > window.after && slotCursor < window.before);
+      const closed = restrictedStarts.find(window => slotCursor > window.after && slotCursor < window.before);
       if (closed) {
         slotCursor = closed.before;
         continue;
@@ -1132,7 +1157,7 @@ export async function getAvailableSlots(
     // Overlap condition: slotStart < occ.end && slotEnd > occ.start
     const collidingOcc = mergedOccupied.find((occ) => doIntervalsOverlap(slotStart, slotEnd, occ.start, occ.end));
 
-    const exceptionConflict = exceptions.componentWindows.some(window => slotStart > window.after && slotStart < window.before);
+    const exceptionConflict = restrictedStarts.some(window => slotStart > window.after && slotStart < window.before);
     const isAvailable = !isBreakConflict && !collidingOcc && !exceptionConflict;
     const reason = isBreakConflict ? breakReason : collidingOcc ? (collidingOcc.reason || 'محجوز بالكامل') : undefined;
 
@@ -1405,19 +1430,30 @@ export async function assertSlotAvailability(params: {
     }
   }
 
+  if (technicianId && compositeServices && compositeServices.length > 1) {
+    for (const existing of [...existingBookings, ...existingVisits]) {
+      if (existing.assignedTechnicianId !== technicianId || existing.id === excludeBookingId || existing.id === excludeVisitId) continue;
+      const start = timeStringToMinutes(existing.scheduledStart || existing.timeSlotStart || existing.time);
+      const end = existing.scheduledEnd ? timeStringToMinutes(existing.scheduledEnd) : start + (existing.totalOccupiedMinutes || existing.duration || 45);
+      if (doIntervalsOverlap(slotStartMin, slotEndMin, start, occupiedUntil(existing, dateStr, start, end))) {
+        throw Object.assign(new Error('الفني مرتبط بموعد آخر أثناء الفترة المطلوبة'), { statusCode: 409, code: 'SLOT_UNAVAILABLE' });
+      }
+    }
+  }
+
   // 7. Check collisions
   if (Array.isArray(compositeServices) && compositeServices.length > 1) {
     // Composite order: Validate sequential execution chain
     let cursor = slotStartMin;
-    for (const item of compositeServices) {
-      const itemDuration = Number(item.duration) || 30;
+    for (const [index, item] of compositeServices.entries()) {
+      const itemDuration = index === compositeServices.length - 1 ? slotEndMin - cursor : Number(item.duration) || 30;
       const itemStart = cursor;
       const itemEnd = cursor + itemDuration;
       cursor = itemEnd;
 
       const itemCategory =
-        normalizeCategory(item.category) ||
         (item.serviceId ? assertServiceCatMap.get(item.serviceId) : undefined) ||
+        await mapCategoryCanonical(item.category) ||
         targetCategory ||
         'car';
 

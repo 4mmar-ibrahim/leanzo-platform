@@ -3,11 +3,13 @@
 import { useSupportWhatsApp } from '@/lib/supportWhatsApp';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import {
   X,
   Car,
   Home,
   Calendar,
+  Plus,
   Clock,
   MapPin,
   Phone,
@@ -150,6 +152,7 @@ export function QuickBookingBottomSheet({
   initialCategory = 'car',
   initialServiceId,
 }: QuickBookingBottomSheetProps) {
+  const router = useRouter();
   const { locale, direction } = useLocaleStore();
   const isAr = locale === 'ar';
   const ArrowIcon = direction === 'rtl' ? ArrowLeft : ArrowRight;
@@ -186,6 +189,7 @@ export function QuickBookingBottomSheet({
 
   // Form selections
   const [category, setCategory] = useState<ServiceCategory>(initialCategory);
+  const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [selectedPkg, setSelectedPkg] = useState<ServicePackage | null>(null);
   const [selectedAddonsList, setSelectedAddonsList] = useState<ServiceAddon[]>([]);
@@ -252,6 +256,7 @@ export function QuickBookingBottomSheet({
       setPhoneError(null);
       setPhoneTouched(false);
       setStep(1);
+      setExpandedServiceId(null);
 
       // Pre-fill customer details and saved address if available
       const savedDefaultAddr = useAddressStore.getState().getDefaultAddress();
@@ -893,6 +898,17 @@ export function QuickBookingBottomSheet({
     if (isOpen && sheetContentRef.current) sheetContentRef.current.scrollTop = 0;
   }, [isOpen, step]);
 
+  const addMoreServices = () => {
+    if (!selectedService) return;
+    const booking = useBookingStore.getState();
+    booking.startNewBooking(selectedService.category);
+    booking.addService(selectedService);
+    booking.selectPackageForService(selectedService.id, selectedPkg);
+    selectedAddonsList.forEach(addon => booking.toggleAddonForService(selectedService.id, addon));
+    onClose();
+    router.push('/booking?step=1');
+  };
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
@@ -980,6 +996,7 @@ export function QuickBookingBottomSheet({
                         onClick={() => {
                           setCategory((cat.slug || cat.id) as ServiceCategory);
                           setSelectedService(null);
+                          setExpandedServiceId(null);
                           setSelectedPkg(null);
                           setSelectedAddonsList([]);
                         }}
@@ -1007,69 +1024,130 @@ export function QuickBookingBottomSheet({
                 )}
                 {filteredServices.map((svc) => {
                   const isSelected = selectedService?.id === svc.id;
+                  const expanded = expandedServiceId === svc.id;
+                  const detailId = `quick-booking-service-${svc.id}`;
+                  const serviceTitle = isAr ? svc.title : (svc.titleEn || autoTranslate(svc.title, 'en') || svc.title);
+                  const description = isAr ? (svc.description || svc.shortDescription) :
+                    (svc.descriptionEn || (svc.description && autoTranslate(svc.description, 'en')) || svc.shortDescriptionEn || svc.description || svc.shortDescription);
+                  const localizedList = (ar?: string[], en?: string[]) =>
+                    (isAr ? ar : en?.length ? en : ar?.map(item => autoTranslate(item, 'en') || item))?.filter(item => item.trim()) ?? [];
+                  const features = localizedList(svc.features, svc.featuresEn);
+                  const inclusions = localizedList(svc.inclusions, svc.inclusionsEn);
+                  const hasDetails = Boolean(description?.trim() || features.length || inclusions.length);
                   return (
                     <div
                       key={svc.id}
-                      onClick={() => setSelectedService(svc)}
                       className={cn(
-                        'p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3',
+                        'min-w-0 rounded-2xl border transition-colors',
                         isSelected
                           ? 'bg-sky-500/10 border-sky-500 text-slate-900 dark:text-white shadow-sm ring-1 ring-sky-500/30'
                           : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
                       )}
                     >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {svc.image ? (
-                          <img
-                            src={svc.image}
-                            alt={svc.title}
-                            className="w-14 h-14 rounded-full object-cover shrink-0 overflow-hidden border border-slate-200 dark:border-slate-700 shadow-2xs"
-                          />
-                        ) : (
-                          <div className="w-14 h-14 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0 overflow-hidden border border-slate-200 dark:border-slate-700">
-                            <Sparkles className="w-6 h-6" />
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <h4 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white leading-snug line-clamp-2 break-words">
-                            {isAr ? svc.title : (svc.titleEn || autoTranslate(svc.title, 'en') || svc.title)}
-                          </h4>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5 leading-tight break-words">
-                            {isAr ? svc.shortDescription : (svc.shortDescriptionEn || autoTranslate(svc.shortDescription, 'en') || svc.shortDescription)}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <span className="text-[10px] text-sky-600 dark:text-sky-400 font-semibold flex items-center gap-1">
-                              <Clock className="w-3 h-3" />
-                              {formatDuration(getServiceTotalMinutes(svc), isAr)}
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedService(svc)}
+                        className="flex w-full min-w-0 items-center justify-between gap-2 rounded-2xl p-3 text-start focus-visible:outline-2 focus-visible:outline-[#0866C6] sm:gap-3 sm:p-3.5"
+                      >
+                        <span className="flex items-center gap-3 min-w-0 flex-1">
+                          {svc.image ? (
+                            <img
+                              src={svc.image}
+                              alt={svc.title}
+                              className="w-14 h-14 rounded-full object-cover shrink-0 overflow-hidden border border-slate-200 dark:border-slate-700 shadow-2xs"
+                            />
+                          ) : (
+                            <span className="w-14 h-14 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 shrink-0 overflow-hidden border border-slate-200 dark:border-slate-700">
+                              <Sparkles className="w-6 h-6" />
                             </span>
-                            {svc.popular && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-amber-500 text-white">
-                                {isAr ? 'الأكثر طلباً' : 'Popular'}
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-xs sm:text-sm font-bold text-slate-900 dark:text-white leading-snug line-clamp-2 break-words">
+                              {serviceTitle}
+                            </span>
+                            <span className="block text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5 leading-tight break-words">
+                              {isAr ? svc.shortDescription : (svc.shortDescriptionEn || autoTranslate(svc.shortDescription, 'en') || svc.shortDescription)}
+                            </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-2">
+                              <span className="text-[10px] text-sky-600 dark:text-sky-400 font-semibold flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {formatDuration(getServiceTotalMinutes(svc), isAr)}
                               </span>
+                              {svc.popular && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-amber-500 text-white">
+                                  {isAr ? 'الأكثر طلباً' : 'Popular'}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                        </span>
+
+                        <span className="text-end shrink-0">
+                          <span className="block text-sm sm:text-base font-black text-sky-600 dark:text-sky-400">
+                            {svc.price} {isAr ? 'ج.م' : 'EGP'}
+                          </span>
+                          <span
+                            className={cn(
+                              'w-5 h-5 rounded-full border-2 inline-flex items-center justify-center mt-1 transition-colors',
+                              isSelected
+                                ? 'border-sky-500 bg-sky-500 text-white'
+                                : 'border-slate-300 dark:border-slate-600'
+                            )}
+                          >
+                            {isSelected && <CheckCircle2 className="w-4 h-4 fill-white text-sky-500" />}
+                          </span>
+                        </span>
+                      </button>
+                      {hasDetails && (
+                        <div className="mx-3 border-t border-[#DDE7EC] dark:border-[#133B61]">
+                          <button
+                            type="button"
+                            aria-expanded={expanded}
+                            aria-controls={detailId}
+                            aria-label={isAr ? `تفاصيل خدمة ${serviceTitle}` : `Details for ${serviceTitle}`}
+                            onClick={() => setExpandedServiceId(current => current === svc.id ? null : svc.id)}
+                            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-1 text-start text-xs font-bold text-[#0866C6] hover:text-[#06529E] focus-visible:outline-2 focus-visible:outline-[#0866C6] dark:text-sky-300"
+                          >
+                            {expanded ? (isAr ? 'إخفاء التفاصيل' : 'Hide details') : (isAr ? 'تفاصيل الخدمة' : 'Service details')}
+                            <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 transition-transform', expanded && 'rotate-180')} />
+                          </button>
+                          <div id={detailId} hidden={!expanded}>
+                            {expanded && (
+                              <div className="mb-3 space-y-3 rounded-xl bg-[#EAF8FC] p-3 text-xs text-[#07345C] dark:bg-[#082845] dark:text-slate-200">
+                                {description?.trim() && <p className="whitespace-pre-line break-words leading-relaxed">{description}</p>}
+                                {[
+                                  { label: isAr ? 'المميزات المشمولة' : 'Included features', items: features },
+                                  { label: isAr ? 'تفاصيل الخدمة المشمولة' : 'What’s included', items: inclusions },
+                                ].filter(group => group.items.length > 0).map(group => (
+                                  <div key={group.label} className="space-y-1.5">
+                                    <h5 className="font-bold text-[#07345C] dark:text-white">{group.label}</h5>
+                                    <ul className="space-y-1.5">
+                                      {group.items.map((item, index) => (
+                                        <li key={index} className="flex items-start gap-2 rounded-lg bg-white/75 px-2 py-1.5 dark:bg-slate-900/60">
+                                          <CheckCircle2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-[#0866C6] dark:text-sky-300" />
+                                          <span className="min-w-0 break-words">{item}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                ))}
+                              </div>
                             )}
                           </div>
                         </div>
-                      </div>
-
-                      <div className="text-end shrink-0">
-                        <p className="text-sm sm:text-base font-black text-sky-600 dark:text-sky-400">
-                          {svc.price} {isAr ? 'ج.م' : 'EGP'}
-                        </p>
-                        <span
-                          className={cn(
-                            'w-5 h-5 rounded-full border-2 inline-flex items-center justify-center mt-1 transition-colors',
-                            isSelected
-                              ? 'border-sky-500 bg-sky-500 text-white'
-                              : 'border-slate-300 dark:border-slate-600'
-                          )}
-                        >
-                          {isSelected && <CheckCircle2 className="w-4 h-4 fill-white text-sky-500" />}
-                        </span>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
               </div>
+
+              {selectedService && (
+                <Button type="button" variant="outline" className="min-h-11 w-full" onClick={addMoreServices}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  {isAr ? 'أضف خدمة أخرى لنفس الحجز' : 'Add another service to this booking'}
+                </Button>
+              )}
 
               {/* Package Selection */}
               {selectedService && Array.isArray(selectedService.packages) && selectedService.packages.filter((p) => p && p.active !== false).length > 0 && (
@@ -1719,6 +1797,15 @@ export function QuickBookingBottomSheet({
               </div>
 
               <div className="flex flex-col gap-2.5 w-full pt-2">
+                {confirmedOrderId && (
+                  <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => {
+                    onClose();
+                    router.push(`/track/${encodeURIComponent(confirmedOrderId)}`);
+                  }}>
+                    {isAr ? 'متابعة أو تعديل الطلب' : 'Track or edit booking'}
+                  </Button>
+                )}
+
                 {(() => {
                   if (!supportWhatsApp) return null;
                   const timeText = selectedSlotObj ? (isAr ? selectedSlotObj.label : selectedSlotObj.labelEn) : selectedTime;

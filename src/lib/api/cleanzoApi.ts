@@ -304,6 +304,14 @@ export const cleanzoApi = {
       bookingAttempts.delete(attempt);
       return booking;
     },
+    editServices: <T = Order>(id: string, data: {
+      services: Array<{ serviceId: string; packageId?: string; addonIds: string[] }>;
+      removeCoupon?: boolean;
+      preview?: boolean;
+      updatedAt?: string;
+    }, isAdmin = false) => apiRequest<T>(`/bookings/${isAdmin ? 'admin/' : ''}${encodeURIComponent(id)}/services`, {
+      method: 'PATCH', isAdmin, headers: isAdmin ? undefined : bookingAccessHeaders(id), body: JSON.stringify(data),
+    }),
     getMyBookings: () => apiRequest<Order[]>('/bookings/my'),
     getBookingById: (id: string, signal?: AbortSignal) => apiRequest<Order>(`/bookings/${id}`, { signal, cache: 'no-store' }),
     submitReview: (id: string, rating: number, comment: string) =>

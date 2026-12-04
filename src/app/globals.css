@@ -300,6 +300,14 @@ body {
   line-height: 1.6;
 }
 
+@media (max-width: 1023px) {
+  html:has([data-home-page]),
+  body:has([data-home-page]) {
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+  }
+}
+
 /* ========================================================
    HEADINGS & TYPOGRAPHY HIERARCHY
    Alexandria for Headings, Cleanzo Navy in Light Theme (#07345C), White in Dark (#FFFFFF)

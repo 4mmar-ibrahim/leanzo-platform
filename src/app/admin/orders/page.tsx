@@ -29,6 +29,7 @@ import { OrderStatus, ServiceCategory } from '@/types';
 import { Sparkles, ShoppingBag } from 'lucide-react';
 import { apiGet } from '@/lib/api';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { AdminBookingBadge } from '@/components/admin/orders/AdminBookingBadge';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import GlobalFilterEngine, {
   GlobalFilterValues,
@@ -616,7 +617,7 @@ export default function AdminOrdersPage() {
                         </span>
                       )}
                     </div>
-                    <div>{statusBadge(order.status)}</div>
+                    <div>{statusBadge(order.status)}{order.itemType === 'normal' && <span className="ms-1"><AdminBookingBadge createdVia={order.raw.metadata?.createdVia} /></span>}{order.raw.metadata?.editedByAdminAt && <span className="ms-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل</span>}</div>
                   </div>
 
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -797,7 +798,7 @@ export default function AdminOrdersPage() {
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
                         {order.price} ج.م {isSub && <span className="text-[9px] font-normal text-slate-400">(زيارة)</span>}
                       </td>
-                      <td className="py-3.5 px-4">{statusBadge(order.status)}</td>
+                      <td className="py-3.5 px-4">{statusBadge(order.status)}{order.itemType === 'normal' && <span className="ms-1"><AdminBookingBadge createdVia={order.raw.metadata?.createdVia} /></span>}{order.raw.metadata?.editedByAdminAt && <span className="ms-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل</span>}</td>
                       <td className="py-3.5 px-4">
                         {order.technicianName !== 'لم يُعيّن فني' ? (
                           <div className="font-semibold text-sky-600 dark:text-sky-400">

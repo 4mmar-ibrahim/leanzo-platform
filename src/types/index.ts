@@ -134,6 +134,9 @@ export interface Technician {
 
 export interface Order {
   metadata?: {
+    createdVia?: 'admin' | 'customer';
+    editedByAdminAt?: string;
+    confirmedOnce?: boolean;
     cancellationRequest?: { status: 'pending' | 'approved' | 'closed'; requestedAt: string; reason?: string };
     [key: string]: unknown;
   };
@@ -202,6 +205,7 @@ export interface Order {
   timeline: OrderTimelineEvent[];
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type CouponDiscountType = 'percentage' | 'fixed';

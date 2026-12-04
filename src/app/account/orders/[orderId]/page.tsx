@@ -26,6 +26,7 @@ import { PriceDisplay } from '@/components/common/PriceDisplay';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { EditBookingServices } from '@/components/orders/EditBookingServices';
 import { RescheduleModal } from '@/components/orders/RescheduleModal';
 import { toast } from 'sonner';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
@@ -45,6 +46,7 @@ export default function OrderDetailsPage() {
   const [retry, setRetry] = useState(0);
 
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [isEditServicesOpen, setIsEditServicesOpen] = useState(false);
   const [isRescheduleModalOpen, setIsRescheduleModalOpen] = useState(false);
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -108,6 +110,13 @@ export default function OrderDetailsPage() {
   };
 
   const cancellationPending = order.metadata?.cancellationRequest?.status === 'pending';
+  const canEditServices = order.status === 'pending' && !cancellationPending && !order.metadata?.confirmedOnce &&
+    !order.timeline?.some(event => event.status === 'confirmed');
+  const editLocked = isAr ? 'الطلب أصبح مؤكدًا. ارجع للإدارة للتعديل.' : 'This booking is confirmed. Contact support to make changes.';
+  const openEditServices = () => {
+    if (canEditServices) setIsEditServicesOpen(true);
+    else toast.info(editLocked);
+  };
   const isCancellable = !cancellationPending && ['pending', 'confirmed', 'assigned', 'on_the_way'].includes(order.status);
 
   return (
@@ -136,14 +145,22 @@ export default function OrderDetailsPage() {
           </h1>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={order.status} />
+          {order.metadata?.editedByAdminAt && (
+            <span className="rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">
+              {isAr ? 'معدل بواسطة الإدارة' : 'Edited by admin'}
+            </span>
+          )}
+          {isCancellable && <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={openEditServices}>
+            {isAr ? 'تعديل الخدمات' : 'Edit services'}
+          </Button>}
           {isCancellable && (
             <>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setIsRescheduleModalOpen(true)}
+                onClick={() => canEditServices ? setIsRescheduleModalOpen(true) : toast.info(editLocked)}
                 className="text-xs flex items-center gap-1.5 border-sky-300 dark:border-sky-800 text-[#0866C6] dark:text-[#83AED0] hover:bg-sky-50 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -278,7 +295,7 @@ export default function OrderDetailsPage() {
             {isCancellable && (
               <button
                 type="button"
-                onClick={() => setIsRescheduleModalOpen(true)}
+                onClick={() => canEditServices ? setIsRescheduleModalOpen(true) : toast.info(editLocked)}
                 className="mt-1 w-full py-2 px-3 rounded-xl border border-sky-300 dark:border-sky-800 text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -509,6 +526,10 @@ export default function OrderDetailsPage() {
       </Dialog>
 
       {/* Reschedule Modal */}
+      {isEditServicesOpen && (
+        <EditBookingServices order={order} isAr={isAr} onClose={() => setIsEditServicesOpen(false)}
+          onSaved={updated => { addOrder(updated); toast.success(isAr ? 'تم تعديل خدمات الحجز' : 'Booking services updated'); }} />
+      )}
       <RescheduleModal
         isOpen={isRescheduleModalOpen}
         onClose={() => setIsRescheduleModalOpen(false)}

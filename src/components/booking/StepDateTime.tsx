@@ -109,7 +109,7 @@ export function StepDateTime() {
         Number(selectedService?.travelTimeMinutes || 0)) ||
       45
     );
-  }, [getTotalDuration, selectedService]);
+  }, [getTotalDuration, selectedService, selectedServices]);
 
   const effectiveCategory = useMemo(() => {
     return selectedService?.category || selectedServices[0]?.service?.category || category || 'car';

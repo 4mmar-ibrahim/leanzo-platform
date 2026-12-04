@@ -31,6 +31,7 @@ import {
   getOrderStepIndex,
   getAuthoritativeStatusBanner,
 } from '@/lib/orderStatusConfig';
+import { EditBookingServices } from './EditBookingServices';
 import { RescheduleModal } from './RescheduleModal';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
@@ -47,12 +48,17 @@ export function OrderTracker({ order, onOpenReview, onOrderUpdate }: OrderTracke
   const { locale, direction } = useLocaleStore();
   const isAr = locale === 'ar';
   const router = useRouter();
+  const [isEditServicesOpen, setIsEditServicesOpen] = useState(false);
   const [isRescheduleOpen, setIsRescheduleOpen] = useState(false);
 
   const [isCancelOpen, setIsCancelOpen] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const cancellationPending = order.metadata?.cancellationRequest?.status === 'pending';
   const canCancel = !cancellationPending && ['pending', 'confirmed', 'assigned', 'on_the_way'].includes(order.status);
+
+  const editAllowed = order.status === 'pending' && !cancellationPending &&
+    !order.metadata?.confirmedOnce && !order.timeline?.some(event => event.status === 'confirmed');
+  const editLocked = isAr ? 'الطلب أصبح مؤكدًا. ارجع للإدارة للتعديل.' : 'This booking is confirmed. Contact support to make changes.';
 
   const cancelBooking = async () => {
     if (isCancelling) return;
@@ -348,7 +354,7 @@ export function OrderTracker({ order, onOpenReview, onOrderUpdate }: OrderTracke
             {['pending', 'confirmed', 'assigned'].includes(order.status) && (
               <button
                 type="button"
-                onClick={() => setIsRescheduleOpen(true)}
+                onClick={() => editAllowed ? setIsRescheduleOpen(true) : toast.info(editLocked)}
                 className="w-full mt-2 py-2 px-3 rounded-xl border border-sky-300 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/30 text-sky-600 dark:text-sky-400 hover:bg-sky-100/60 dark:hover:bg-slate-800 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
@@ -391,6 +397,21 @@ export function OrderTracker({ order, onOpenReview, onOrderUpdate }: OrderTracke
       </div>
 
       {cancellationPending && <p role="status" className="text-sm font-semibold text-amber-700 dark:text-amber-300">{isAr ? 'طلب الإلغاء بانتظار موافقة الإدارة' : 'Cancellation request awaiting approval'}</p>}
+      {order.metadata?.editedByAdminAt && (
+        <span className="rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">
+          {isAr ? 'معدل بواسطة الإدارة' : 'Edited by admin'}
+        </span>
+      )}
+      {canCancel && onOrderUpdate && (
+        <Button type="button" variant="outline" size="sm" className="min-h-11"
+          onClick={() => editAllowed ? setIsEditServicesOpen(true) : toast.info(editLocked)}>
+          {isAr ? 'تعديل الخدمات' : 'Edit services'}
+        </Button>
+      )}
+      {isEditServicesOpen && (
+        <EditBookingServices order={order} isAr={isAr} onClose={() => setIsEditServicesOpen(false)}
+          onSaved={updated => { onOrderUpdate?.(updated); toast.success(isAr ? 'تم تعديل خدمات الحجز' : 'Booking services updated'); }} />
+      )}
       {canCancel && onOrderUpdate && (
         <Button variant="outline" size="sm" onClick={() => setIsCancelOpen(true)}>
           {isAr ? 'طلب إلغاء الحجز' : 'Request cancellation'}

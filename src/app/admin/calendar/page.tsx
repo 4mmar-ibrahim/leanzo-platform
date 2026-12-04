@@ -27,6 +27,7 @@ import {
 import { apiGet } from '@/lib/api';
 import { timeStringToMinutes } from '@/lib/bookingEngine';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { AdminBookingBadge } from '@/components/admin/orders/AdminBookingBadge';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { useOrderStore } from '@/store/useOrderStore';
@@ -571,11 +572,49 @@ export default function AdminCalendarPage() {
         </div>
       </div>
 
+      {viewMode !== 'day' && (
+        <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs md:hidden dark:border-slate-800 dark:bg-slate-900">
+          <div className="grid grid-cols-7 border-b border-slate-100 bg-slate-50 py-2 text-center text-[10px] font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+            {ARABIC_WEEKDAYS.map((name, index) => (
+              <abbr key={name} title={name} className="no-underline">{['سبت', 'أحد', 'اثن', 'ثلا', 'أرب', 'خمي', 'جمع'][index]}</abbr>
+            ))}
+          </div>
+          <div className="grid grid-cols-7">
+            {(viewMode === 'month' ? monthGridDays : weekDays).map(day => {
+              const selected = day.dateStr === currentDateStr;
+              const count = day.orders.length;
+              return (
+                <button
+                  key={day.dateStr}
+                  type="button"
+                  aria-pressed={selected}
+                  aria-label={`${day.dateStr}، ${count} موعد`}
+                  onClick={() => setCurrentDate(new Date(`${day.dateStr}T00:00:00Z`))}
+                  className={cn(
+                    'flex min-h-12 min-w-0 flex-col items-center justify-center gap-0.5 border-b border-e border-slate-100 px-0.5 text-sm font-bold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-500 dark:border-slate-800',
+                    selected ? 'bg-sky-600 text-white' : 'text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800',
+                    'isCurrentMonth' in day && !day.isCurrentMonth && !selected && 'text-slate-400 dark:text-slate-500'
+                  )}
+                >
+                  <span>{day.dayNum}</span>
+                  {count > 0 && (
+                    <span className={cn('rounded-full px-1.5 text-[10px] leading-4',
+                      selected ? 'bg-white/20 text-white' : 'bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300')}>
+                      {count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* ------------------------------------------------------------- */}
       {/* 1. MONTH VIEW GRID                                            */}
       {/* ------------------------------------------------------------- */}
       {viewMode === 'month' && (
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs">
+        <div className="hidden md:block rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs">
           {/* Days of week header */}
           <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 text-center text-xs font-bold text-slate-500 dark:text-slate-400 py-3 bg-slate-50/70 dark:bg-slate-900/60">
             {ARABIC_WEEKDAYS.map((name) => (
@@ -661,7 +700,7 @@ export default function AdminCalendarPage() {
       {/* 2. WEEK VIEW GRID                                             */}
       {/* ------------------------------------------------------------- */}
       {viewMode === 'week' && (
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs">
+        <div className="hidden md:block rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 overflow-hidden shadow-xs">
           {/* Week Days Header Row */}
           <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 text-center bg-slate-50/70 dark:bg-slate-900/60 divide-x divide-slate-100 dark:divide-slate-800">
             {weekDays.map((wd) => {
@@ -764,107 +803,112 @@ export default function AdminCalendarPage() {
       {/* ------------------------------------------------------------- */}
       {/* 3. DAY VIEW TIMELINE                                          */}
       {/* ------------------------------------------------------------- */}
-      {viewMode === 'day' && (
-        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div>
-              <h2 className="text-base font-black text-slate-900 dark:text-white">
-                جدول مواعيد اليوم ({getHeaderDateLabel()})
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                إجمالي المواعيد المحجوزة لهذا اليوم: {dayViewOrders.length} حجز
-              </p>
-            </div>
-            <button
-              onClick={() => setViewMode('month')}
-              className="text-xs font-bold text-sky-500 hover:text-sky-600"
-            >
+      <div className={cn(
+        'min-w-0 space-y-3 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs sm:p-5 md:space-y-4 md:rounded-3xl dark:border-[#133B61] dark:bg-slate-900',
+        viewMode !== 'day' && 'md:hidden'
+      )}>
+        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
+          <div className="min-w-0">
+            <h2 className="text-sm leading-snug sm:text-base font-black text-slate-900 dark:text-white">
+              مواعيد اليوم ({new Intl.DateTimeFormat('ar-EG', {
+                weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+              }).format(currentDate)})
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              إجمالي المواعيد المحجوزة لهذا اليوم: {dayViewOrders.length} حجز
+            </p>
+          </div>
+          {viewMode === 'day' && (
+            <button type="button" onClick={() => setViewMode('month')}
+              className="min-h-11 shrink-0 text-xs font-bold text-sky-600 hover:text-sky-700 dark:text-sky-400">
               العودة للشهر
             </button>
-          </div>
-
-          {dayViewOrders.length === 0 ? (
-            <div className="py-16 text-center text-slate-400 dark:text-slate-500 space-y-3">
-              <CalendarDays className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600" />
-              <p className="text-sm font-semibold">لا توجد حجوزات مجدولة في هذا اليوم</p>
-              <button
-                onClick={handleToday}
-                className="px-3.5 py-1.5 rounded-xl bg-sky-500 text-white text-xs font-bold shadow-xs hover:bg-sky-600 transition-colors"
-              >
-                الانتقال لليوم
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {dayViewOrders.map((o) => {
-                const cfg = statusConfig(o.status);
-                const sTitle =
-                  o.service?.title ||
-                  (o as any).serviceSnapshot?.title ||
-                  'خدمة كلينزو';
-
-                return (
-                  <div
-                    key={o.id}
-                    onClick={() => selectAppointment(o)}
-                    className={cn(
-                      'p-4 rounded-2xl border transition-all hover:scale-[1.01] cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-slate-900 shadow-xs',
-                      cfg.chip
-                    )}
-                  >
-                    <div className="space-y-1.5 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
-                          <Clock className="w-4 h-4 text-sky-500 inline" />
-                          <TimeRangeDisplay time={o.time} start={getAppointmentStart(o)} end={o.scheduledEnd} format12 />
-                        </span>
-                        <span className={cn('text-xs px-2 py-0.5 rounded-full font-bold', cfg.badge)}>
-                          {cfg.label}
-                        </span>
-                        <span className="text-xs text-slate-400 font-mono">#{o.id}</span>
-                      </div>
-
-                      <h3 className="font-bold text-slate-900 dark:text-white text-sm">
-                        {sTitle}{'subscriptionId' in o && ' · اشتراك'}
-                      </h3>
-
-                      <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
-                        <span className="flex items-center gap-1">
-                          <User className="w-3.5 h-3.5 text-slate-400" />
-                          {o.customerName || 'عميل كلينزو'}
-                        </span>
-                        {o.customerPhone && (
-                          <span className="flex items-center gap-1 font-mono" dir="ltr">
-                            <Phone className="w-3.5 h-3.5 text-slate-400" />
-                            {o.customerPhone}
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1">
-                          <HardHat className="w-3.5 h-3.5 text-indigo-500" />
-                          {o.technician?.name || 'فني غير محدد'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-between md:flex-col md:items-end gap-2 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100 dark:border-slate-800">
-                      {!('subscriptionId' in o) && <span className="text-base font-black text-sky-600 dark:text-sky-400">{o.finalPrice || 0} ج.م</span>}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          selectAppointment(o);
-                        }}
-                        className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-xs font-bold shadow-xs transition-colors"
-                      >
-                        عرض التفاصيل
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           )}
         </div>
-      )}
+
+        {dayViewOrders.length === 0 ? (
+          <div className="py-16 text-center text-slate-400 dark:text-slate-500 space-y-3">
+            <CalendarDays className="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600" />
+            <p className="text-sm font-semibold">{isLoading ? 'جاري تحميل المواعيد…' : 'لا توجد حجوزات مجدولة في هذا اليوم'}</p>
+            <button
+              onClick={handleToday}
+              className="px-3.5 py-1.5 rounded-xl bg-sky-500 text-white text-xs font-bold shadow-xs hover:bg-sky-600 transition-colors"
+            >
+              الانتقال لليوم
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-2.5 sm:space-y-3">
+            {dayViewOrders.map((o) => {
+              const cfg = statusConfig(o.status);
+              const sTitle =
+                o.service?.title ||
+                (o as any).serviceSnapshot?.title ||
+                'خدمة كلينزو';
+
+              return (
+                <div
+                  key={o.id}
+                  onClick={() => selectAppointment(o)}
+                  className={cn(
+                    'flex min-w-0 cursor-pointer flex-col justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/40 px-3 pb-1 pt-2.5 shadow-xs dark:border-[#133B61] dark:bg-[#101827] md:flex-row md:items-center md:gap-4 md:bg-white md:p-4 md:dark:bg-slate-900',
+                    o.status === 'cancelled' && 'opacity-75'
+                  )}
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="inline-flex items-center gap-1 text-xs font-black text-slate-900 sm:text-sm dark:text-white">
+                        <Clock className="size-3.5 shrink-0 text-sky-500" />
+                        <TimeRangeDisplay time={o.time} start={getAppointmentStart(o)} end={o.scheduledEnd} format12 />
+                      </span>
+                      <span className={cn('rounded-full px-1.5 py-0.5 text-[11px] font-bold', cfg.badge)}>
+                        {cfg.label}
+                      </span>
+                      <bdi dir="ltr" className="break-all font-mono text-[10px] text-slate-500 dark:text-slate-400">#{o.id}</bdi>
+                    </div>
+
+                    <h3 className="break-words text-sm font-bold leading-snug text-slate-900 dark:text-white">
+                      {sTitle}{'subscriptionId' in o && ' · اشتراك'}
+                    </h3>
+
+                    {!('subscriptionId' in o) && <AdminBookingBadge createdVia={o.metadata?.createdVia} />}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300 md:gap-4 md:text-xs">
+                      <span className="flex items-center gap-1">
+                        <User className="w-3.5 h-3.5 text-slate-400" />
+                        {o.customerName || 'عميل كلينزو'}
+                      </span>
+                      {o.customerPhone && (
+                        <span className="flex items-center gap-1 font-mono" dir="ltr">
+                          <Phone className="w-3.5 h-3.5 text-slate-400" />
+                          {o.customerPhone}
+                        </span>
+                      )}
+                      <span className="flex items-center gap-1">
+                        <HardHat className="w-3.5 h-3.5 text-indigo-500" />
+                        {o.technician?.name || 'فني غير محدد'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-0.5 dark:border-[#133B61] md:flex-col md:items-end md:border-0 md:pt-0">
+                    {!('subscriptionId' in o) && <bdi dir="ltr" className="text-sm font-black text-sky-700 dark:text-sky-400">{o.finalPrice || 0} ج.م</bdi>}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectAppointment(o);
+                      }}
+                      className="ms-auto inline-flex min-h-11 items-center rounded-xl px-0.5 text-xs font-bold focus-visible:outline-2 focus-visible:outline-sky-500 md:ms-0"
+                    >
+                      <span className="rounded-full bg-[#0866C6] px-3 py-1.5 text-white hover:bg-[#06529E]">عرض التفاصيل</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* ------------------------------------------------------------- */}
       {/* 4. SELECTED BOOKING DETAILS MODAL                             */}
@@ -876,7 +920,7 @@ export default function AdminCalendarPage() {
       />
       {selectedBooking && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <CalendarIcon className="w-4 h-4 text-sky-500" />

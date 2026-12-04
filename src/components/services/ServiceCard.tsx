@@ -24,7 +24,7 @@ interface ServiceCardProps {
 export function ServiceCard({ service, featured = false }: ServiceCardProps) {
   const router = useRouter();
   const { locale, direction } = useLocaleStore();
-  const { selectService } = useBookingStore();
+  const { addService } = useBookingStore();
   const categories = useServiceStore((s) => s.categories);
   const fetchCategories = useServiceStore((s) => s.fetchCategories);
 
@@ -47,8 +47,8 @@ export function ServiceCard({ service, featured = false }: ServiceCardProps) {
   const handleBookNow = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    selectService(service);
-    router.push(`/booking?category=${service.category}&serviceId=${service.id}`);
+    addService(service);
+    router.push(`/booking?category=${service.category}&step=1`);
   };
 
   return (

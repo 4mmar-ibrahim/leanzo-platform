@@ -317,7 +317,8 @@ export interface MultiServicePriceCalculationResult extends PriceCalculationResu
 export async function calculateMultiServiceBookingPrice(
   servicesInput: ServiceBookingItemInput[],
   promoCode?: string,
-  customerPhone?: string
+  customerPhone?: string,
+  existingOrderId?: string
 ): Promise<MultiServicePriceCalculationResult> {
   if (!Array.isArray(servicesInput) || servicesInput.length === 0) {
     throw new Error('يرجى اختيار خدمة واحدة على الأقل');
@@ -361,7 +362,7 @@ export async function calculateMultiServiceBookingPrice(
       image: serviceDoc.image,
       price: itemPrice,
       originalPrice: itemOriginalPrice,
-      duration: singleResult.totalServiceDuration,
+      duration: singleResult.serviceDurationMinutes,
       packageId: singleResult.packageId,
       packageSnapshot: singleResult.packageSnapshot,
       addons: singleResult.addons,
@@ -380,6 +381,9 @@ export async function calculateMultiServiceBookingPrice(
 
   const combinedDuration = combinedServiceDuration + combinedTravelDuration;
 
+  // The order reserves one travel interval, so include it once in the final segment.
+  items[items.length - 1].duration += combinedTravelDuration;
+
   // Validate coupon against combined subtotal
   let couponSnapshot: PriceCalculationResult['couponSnapshot'] = undefined;
   let appliedCode: string | undefined = undefined;
@@ -387,7 +391,9 @@ export async function calculateMultiServiceBookingPrice(
 
   if (promoCode && promoCode.trim()) {
     const primaryServiceId = servicesInput[0]?.serviceId;
-    const couponResult = await validateCoupon(promoCode.trim(), combinedSubtotal, customerPhone, primaryServiceId);
+    const couponResult = await validateCoupon(
+      promoCode.trim(), combinedSubtotal, customerPhone, primaryServiceId, existingOrderId, items.map(item => item.serviceId),
+    );
     if (couponResult && couponResult.isValid) {
       appliedCode = couponResult.code;
       couponDiscount = couponResult.actualDiscountAmount;

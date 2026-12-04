@@ -89,12 +89,12 @@ export default function OffersPage() {
   };
 
   const handleClaimOffer = (offer: OfferExtended) => {
-    applyPromoCode(offer.code);
     if (offer.serviceId) {
       selectServiceById(offer.serviceId);
     }
+    applyPromoCode(offer.code);
     toast.success(isAr ? `تم تفعيل كود الخصم (${offer.code})` : `Promo code applied!`);
-    router.push('/booking');
+    router.push('/booking?step=1');
   };
 
   return (
@@ -251,10 +251,10 @@ export default function OffersPage() {
                       <Button
                         variant="primary"
                         onClick={() => {
-                          applyPromoCode(banner.code);
                           if (banner.serviceId) selectServiceById(banner.serviceId);
+                          applyPromoCode(banner.code);
                           toast.success(isAr ? `تم تفعيل كود الخصم (${banner.code})` : `Promo code applied!`);
-                          router.push('/booking');
+                          router.push('/booking?step=1');
                         }}
                         className="w-full sm:w-auto bg-[#F0444C] hover:bg-[#c91219] text-white border-0 shadow-lg shadow-red-600/40 font-black px-6 py-3.5 cursor-pointer"
                       >

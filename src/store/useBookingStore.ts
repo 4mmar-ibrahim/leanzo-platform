@@ -266,7 +266,7 @@ export const useBookingStore = create<BookingState>()(
           (s) => s.id === serviceId && s.available !== false && !(s as any).isArchived
         );
         if (found) {
-          get().selectService(found);
+          get().addService(found);
         }
       },
 
@@ -577,7 +577,8 @@ export const useBookingStore = create<BookingState>()(
           const addonsDur = (get().selectedAddons || []).reduce((sum, a) => sum + (Number(a.durationMinutes) || 0), 0);
           return base + addonsDur + travel;
         }
-        return list.reduce((sum, i) => sum + (i.totalOccupiedMinutes || i.durationMinutes), 0);
+        return list.reduce((sum, item) => sum + item.durationMinutes, 0) +
+          Math.max(0, ...list.map(item => item.travelTimeMinutes || 0));
       },
 
       getOriginalPrice: () => {

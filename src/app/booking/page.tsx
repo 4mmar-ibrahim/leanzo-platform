@@ -2,7 +2,7 @@
 
 import { bookingStepGuide, type BookingGuideStep } from '@/data/bookingStepGuide';
 import { useSettingsStore } from '@/store/useSettingsStore';
-import React, { useState, useEffect, useRef, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Sparkles,
@@ -37,8 +37,6 @@ import { validateEgyptianPhone } from '@/lib/validation/phoneValidation';
 import { validateCustomerName } from '@/lib/validation/nameValidation';
 import { useCustomerStore } from '@/store/useCustomerStore';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
-import { isSameService, isSameTime, getBookingTimeInterval, isTimeIntervalOverlapping, getOrderCategory } from '@/lib/bookingEngine';
-import { normalizeCategory, isSameCategory } from '@/lib/services/categoryUtils';
 
 function BookingContent() {
   const router = useRouter();
@@ -59,7 +57,7 @@ function BookingContent() {
     selectedAddons,
     category,
     setCategory,
-    selectServiceById,
+    addService,
     selectedDate,
     selectedTime,
     selectedAddress,
@@ -81,19 +79,20 @@ function BookingContent() {
   const queryCat = searchParams.get('category');
   const queryServiceId = searchParams.get('serviceId');
 
-  // Synchronize category or direct service from URL search params ONCE on initial arrival
-  const hasInitializedFromQuery = useRef(false);
   useEffect(() => {
-    if (hasInitializedFromQuery.current) return;
-    hasInitializedFromQuery.current = true;
+    if (queryCat) setCategory(queryCat as ServiceCategory);
+  }, [queryCat, setCategory]);
 
-    if (queryCat) {
-      setCategory(queryCat as ServiceCategory);
-    }
-    if (queryServiceId) {
-      selectServiceById(queryServiceId);
-    }
-  }, [queryCat, queryServiceId, setCategory, selectServiceById]);
+  useEffect(() => {
+    if (!queryServiceId) return;
+    setStep(1);
+    if (useBookingStore.getState().selectedServices.some(item => item.service.id === queryServiceId)) return;
+    let active = true;
+    void cleanzoApi.services.getServiceById(queryServiceId).then(service => {
+      if (active) addService(service);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [queryServiceId, addService, setStep]);
 
   const isAr = locale === 'ar';
   const ArrowNext = direction === 'rtl' ? ArrowLeft : ArrowRight;
@@ -251,32 +250,6 @@ function BookingContent() {
     }
 
     const primaryService = allItems[0].service;
-
-    // Category-Based Slot Conflict Prevention:
-    // Disallow booking if an active order in the SAME category overlaps with the requested interval
-    const existingOrders = useOrderStore.getState().orders || [];
-    const targetCategory = primaryService.category || category;
-    const requestedInterval = getBookingTimeInterval({
-      time: selectedTime,
-      totalOccupiedMinutes: getTotalDuration() || primaryService.serviceDurationMinutes || primaryService.duration || 45,
-    });
-
-    const isAlreadyBooked = existingOrders.some((o) => {
-      if (o.status === 'cancelled') return false;
-      if (o.date !== selectedDate) return false;
-      if (!isSameCategory(getOrderCategory(o), targetCategory)) return false;
-      const oInterval = getBookingTimeInterval(o);
-      return isTimeIntervalOverlapping(requestedInterval, oInterval);
-    });
-
-    if (isAlreadyBooked) {
-      toast.error(
-        isAr
-          ? `عذراً، موعد (${selectedTime}) يتعارض مع حجز قائم في نفس القسم (${normalizeCategory(targetCategory) === 'car' ? 'خدمات السيارات' : 'خدمات المنازل'}). يرجى اختيار موعد آخر.`
-          : `Sorry, (${selectedTime}) conflicts with an existing booking in the same category. Please choose another time.`
-      );
-      return;
-    }
 
     setIsSubmitting(true);
 

@@ -54,6 +54,17 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   // Check route authorization via centralized PBAC permission rules
   const isAuthorized = isLoginPage || (adminAuthStatus === 'AUTHENTICATED' && canAccessRoute(currentAdmin, pathname));
 
+  useEffect(() => {
+    if (isLoginPage || !isAuthorized) return;
+    const toggleSearch = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (!event.repeat) setSearchModalOpen(open => !open);
+    };
+    window.addEventListener('keydown', toggleSearch);
+    return () => window.removeEventListener('keydown', toggleSearch);
+  }, [isLoginPage, isAuthorized]);
+
   // Automatic silent redirection if route is not authorized (Only once auth is determined)
   useEffect(() => {
     if (!isLoginPage && adminAuthStatus === 'UNAUTHENTICATED') {

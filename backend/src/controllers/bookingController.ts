@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { generateBookingAccessToken, verifyBookingAccessToken } from '../utils/jwt.js';
 import { Request, Response } from 'express';
@@ -355,6 +356,177 @@ function canManageBooking(req: AuthenticatedRequest, booking: any): boolean {
   return verifyBookingAccessToken(req.get('x-booking-access'), booking.id);
 }
 
+function customerCanEditServices(booking: { status: string; metadata?: unknown; timeline?: unknown }) {
+  return booking.status === 'pending' &&
+    !(booking.metadata as { confirmedOnce?: boolean } | null)?.confirmedOnce &&
+    !(Array.isArray(booking.timeline) && booking.timeline.some(event => event?.status === 'confirmed'));
+}
+
+export async function editBookingServices(req: AuthenticatedRequest & AuthenticatedAdminRequest, res: Response) {
+  const id = String(req.params.id);
+  const { services, removeCoupon, preview, updatedAt } = req.body ?? {};
+  if (!Array.isArray(services) || services.length === 0 || services.some(item =>
+    !item || typeof item.serviceId !== 'string' || !item.serviceId.trim() ||
+    (item.packageId !== undefined && typeof item.packageId !== 'string') ||
+    (item.addonIds !== undefined && (!Array.isArray(item.addonIds) ||
+      item.addonIds.some((addon: unknown) => typeof addon !== 'string'))))) {
+    sendError(res, 'اختر خدمة واحدة على الأقل وتحقق من الباقات والإضافات', 422, 'INVALID_BOOKING_SERVICES');
+    return;
+  }
+  const admin = req.admin;
+  if (admin?.role === 'technician' || admin?.userType === 'technician') {
+    sendError(res, 'غير مصرح لك بتعديل خدمات الحجز', 403);
+    return;
+  }
+  try {
+    const result = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const booking = await prisma.booking.findUnique({ where: { id } });
+      if (!booking) throw Object.assign(new Error('الحجز غير موجود'), { statusCode: 404 });
+      if (!admin && !canManageBooking(req, booking)) {
+        throw Object.assign(new Error('غير مصرح لك بتعديل هذا الحجز'), { statusCode: 403 });
+      }
+      if (!admin && !customerCanEditServices(booking)) {
+        throw Object.assign(new Error('الطلب أصبح مؤكدًا أو مغلقًا. ارجع للإدارة لتعديل الطلب.'), {
+          statusCode: 409, code: 'BOOKING_EDIT_REQUIRES_ADMIN',
+        });
+      }
+      if (['in_progress', 'completed', 'cancelled'].includes(booking.status)) {
+        throw Object.assign(new Error('تعديل الخدمات متاح قبل بدء التنفيذ فقط'), { statusCode: 409 });
+      }
+      if (updatedAt && updatedAt !== booking.updatedAt.toISOString()) {
+        throw Object.assign(new Error('تغيّر الطلب. أعد تحميل التفاصيل قبل التعديل.'), {
+          statusCode: 409, code: 'BOOKING_CHANGED',
+        });
+      }
+      if ((booking.metadata as any)?.cancellationRequest?.status === 'pending') {
+        throw Object.assign(new Error('راجع طلب الإلغاء المعلق قبل تعديل الخدمات'), { statusCode: 409 });
+      }
+
+      let pricing;
+      try {
+        pricing = await calculateMultiServiceBookingPrice(
+          services, removeCoupon === true ? undefined : booking.promoCode || undefined,
+          booking.customerPhone, id,
+        );
+      } catch (error) {
+        if (error instanceof CouponValidationError) throw error;
+        throw Object.assign(error as Error, { statusCode: 422 });
+      }
+      if (pricing.couponSnapshot) {
+        const couponId = pricing.couponSnapshot.couponId;
+        const [couponUse, offerUse] = await Promise.all([
+          prisma.couponUsage.findFirst({ where: { orderId: id, couponId } }),
+          prisma.offerUsage.findFirst({ where: { orderId: id, offerId: couponId } }),
+        ]);
+        if (!couponUse && !offerUse) {
+          throw Object.assign(new Error('تعذر إعادة احتساب الخصم السابق. راجع الكوبون أو أزله لمتابعة التعديل.'), {
+            statusCode: 409, code: 'BOOKING_COUPON_UNVERIFIED',
+          });
+        }
+      }
+      const first = pricing.items[0];
+      const categories = new Set(await Promise.all(pricing.items.map(item => mapCategoryCanonical(item.category))));
+      const primary = await mapCategoryCanonical(first.category);
+      const category = categories.has('car') && categories.has('home') ? 'mixed' : primary;
+      const serviceIds = pricing.items.map(item => item.serviceId);
+      const timing = await assertSlotAvailability({
+        dateStr: booking.date,
+        timeStr: booking.scheduledStart || booking.timeSlotStart || booking.time,
+        serviceId: first.serviceId,
+        serviceIds,
+        category: primary,
+        customDuration: pricing.totalServiceDuration,
+        compositeServices: pricing.items,
+        excludeBookingId: booking.id,
+        technicianId: booking.assignedTechnicianId || undefined,
+        vehiclePlate: (booking.metadata as any)?.vehicleDetails?.plateNumber,
+      });
+      if (preview === true) {
+        return { preview: true, finalPrice: pricing.finalPrice, discount: pricing.discount,
+          scheduledStart: timing.scheduledStart, scheduledEnd: timing.scheduledEnd,
+          totalOccupiedMinutes: timing.totalOccupiedMinutes };
+      }
+
+      const metadata = (booking.metadata || {}) as Prisma.JsonObject;
+      const changeAt = new Date(Math.max(Date.now(), booking.updatedAt.getTime() + 1));
+      const title = pricing.items.map(item => item.title).join(' + ');
+      const titleEn = pricing.items.map(item => item.titleEn || item.title).join(' + ');
+
+      if (removeCoupon === true && booking.promoCode) {
+        const [offerUse, couponUses] = await Promise.all([
+          prisma.offerUsage.findUnique({ where: { orderId: id } }),
+          prisma.couponUsage.findMany({ where: { orderId: id } }),
+        ]);
+        if (offerUse) {
+          await prisma.offerUsage.delete({ where: { orderId: id } });
+          await prisma.offer.updateMany({ where: { id: offerUse.offerId, usageCount: { gt: 0 } }, data: { usageCount: { decrement: 1 } } });
+        }
+        for (const use of couponUses) {
+          await prisma.couponUsage.delete({ where: { id: use.id } });
+          await prisma.coupon.updateMany({ where: { id: use.couponId, currentUsageCount: { gt: 0 } },
+            data: { currentUsageCount: { decrement: 1 } } });
+        }
+      } else if (pricing.couponSnapshot) {
+        await prisma.couponUsage.updateMany({
+          where: { orderId: id, couponId: pricing.couponSnapshot.couponId },
+          data: { actualDiscountAmount: pricing.couponDiscount, originalPrice: pricing.subtotal, finalPrice: pricing.finalPrice },
+        });
+      }
+
+      const updated = await prisma.booking.update({
+        where: { id, updatedAt: booking.updatedAt },
+        data: {
+          updatedAt: changeAt,
+          serviceId: first.serviceId,
+          serviceSnapshot: {
+            id: first.serviceId, title, titleEn, category: primary,
+            image: first.image, price: pricing.finalPrice, duration: pricing.totalServiceDuration,
+            services: pricing.items,
+          } as unknown as Prisma.InputJsonValue,
+          metadata: {
+            ...metadata, isMultiService: pricing.items.length > 1, serviceIds, services: pricing.items,
+            ...(admin ? { editedByAdminAt: changeAt.toISOString() } : {}),
+          } as unknown as Prisma.InputJsonValue,
+          category,
+          packageId: pricing.packageId || null,
+          packageSnapshot: pricing.packageSnapshot as Prisma.InputJsonValue ?? Prisma.DbNull,
+          addons: pricing.addons as unknown as Prisma.InputJsonValue,
+          time: `${timing.scheduledStart} – ${timing.scheduledEnd}`,
+          timeSlotStart: timing.scheduledStart,
+          ...timing,
+          serviceDurationMinutes: pricing.serviceDurationMinutes,
+          travelTimeMinutes: pricing.travelTimeMinutes,
+          duration: pricing.serviceDurationMinutes,
+          basePrice: pricing.basePrice,
+          totalPrice: pricing.finalPrice,
+          discount: pricing.discount,
+          serviceFee: pricing.serviceFee,
+          finalPrice: pricing.finalPrice,
+          promoCode: pricing.promoCode || null,
+          couponSnapshot: pricing.couponSnapshot as Prisma.InputJsonValue ?? Prisma.DbNull,
+        },
+      });
+      if (admin && booking.customerId) {
+        await Notification.create({
+          target: 'customer', userId: booking.customerId, eventId: `order:services-edited:${id}:${changeAt.toISOString()}`,
+          title: 'تم تعديل خدمات حجزك', titleEn: 'Your booking services were updated',
+          message: `تم تعديل الحجز #${id}: ${title}`,
+          messageEn: `Booking #${id} updated: ${titleEn}`, type: 'order', read: false,
+          link: `/account/orders/${id}`,
+        });
+      }
+      return updated;
+    });
+    sendSuccess(res, result);
+  } catch (error: any) {
+    if (error.code === 'P2025') {
+      sendError(res, 'تغيّر الطلب أثناء التعديل. أعد تحميله وحاول مرة أخرى.', 409, 'BOOKING_CHANGED');
+      return;
+    }
+    sendError(res, error.message || 'تعذر تعديل الحجز', error.statusCode || 409, error.code);
+  }
+}
+
 export async function createBooking(req: AuthenticatedRequest, res: Response): Promise<void> {
   try {
     const {
@@ -696,16 +868,16 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
           packageId: pricing.packageId || null,
           packageSnapshot: pricing.packageSnapshot || null,
           addons: pricing.addons || [],
-          category: authoritativeCategory,
+          category: finalOrderCategory,
           date,
-          time,
-          timeSlotStart: time,
+          time: `${slotTiming.scheduledStart} – ${slotTiming.scheduledEnd}`,
+          timeSlotStart: slotTiming.scheduledStart,
           scheduledStart: slotTiming.scheduledStart,
           scheduledEnd: slotTiming.scheduledEnd,
-          serviceDurationMinutes: slotTiming.serviceDurationMinutes,
-          travelTimeMinutes: slotTiming.travelTimeMinutes,
+          serviceDurationMinutes: pricing.serviceDurationMinutes,
+          travelTimeMinutes: pricing.travelTimeMinutes,
           totalOccupiedMinutes: slotTiming.totalOccupiedMinutes,
-          duration: slotTiming.serviceDurationMinutes,
+          duration: pricing.serviceDurationMinutes,
           address: validatedAddressSnapshot,
           basePrice: pricing.basePrice,
           totalPrice: pricing.finalPrice,
@@ -720,6 +892,7 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
           notes,
           metadata: {
             ...(idempotencyKey ? { idempotencyKey, requestHash } : {}),
+            createdVia: adminId ? 'admin' : 'customer',
             isMultiService: isMulti,
             serviceIds: targetServiceIds,
             services: pricing.items || undefined,
@@ -1055,7 +1228,13 @@ export async function trackOrderPublic(req: AuthenticatedRequest, res: Response)
     sendSuccess(res, {
       id: booking.id,
       status: booking.status,
-      metadata: { cancellationRequest: booking.metadata?.cancellationRequest },
+      metadata: {
+        cancellationRequest: booking.metadata?.cancellationRequest,
+        confirmedOnce: booking.metadata?.confirmedOnce,
+        editedByAdminAt: booking.metadata?.editedByAdminAt,
+      },
+      updatedAt: booking.updatedAt,
+      promoCode: booking.promoCode,
       customerPhone: booking.customerPhone,
       customerName: booking.customerName,
       serviceId: booking.serviceId || booking.serviceSnapshot?.id,
@@ -1496,6 +1675,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
     (req as any).auditAction = actionAudit;
 
     booking.status = status;
+    if (status === 'confirmed') booking.metadata = { ...(booking.metadata || {}), confirmedOnce: true };
 
     const statusLabelsAr: Record<BookingStatus, string> = {
       pending: 'قيد المراجعة',
@@ -2065,6 +2245,11 @@ export async function rescheduleBookingCustomer(req: AuthenticatedRequest, res: 
       const isAdmin = Boolean((req as any).admin);
       if (!isAdmin && !canManageBooking(req, booking)) {
         sendError(res, 'غير مصرح لك بإعادة جدولة هذا الحجز', 403, 'FORBIDDEN_RESCHEDULE');
+        return;
+      }
+
+      if (!isAdmin && !customerCanEditServices(booking)) {
+        sendError(res, 'الطلب أصبح مؤكدًا أو مغلقًا. ارجع للإدارة لتعديل الطلب.', 409, 'BOOKING_EDIT_REQUIRES_ADMIN');
         return;
       }
 
