@@ -3,6 +3,7 @@
  * Validates Single Source of Truth, Zero Data Mismatch, Financial Accounting, Period Filtering, and Live Freshness.
  */
 import http from 'http';
+import prisma from '../src/config/prisma.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { app } from '../src/app.js';
 import { ENV } from '../src/config/env.js';
@@ -14,6 +15,7 @@ import { Coupon } from '../src/models/Coupon.js';
 import { CouponUsage } from '../src/models/CouponUsage.js';
 import { AdminUser } from '../src/models/AdminUser.js';
 import { Role } from '../src/models/Role.js';
+import { parseDateFilter } from '../src/services/reportsService.js';
 import { generateAdminToken } from '../src/utils/jwt.js';
 
 let server: http.Server;
@@ -24,6 +26,7 @@ let adminViewerNoReportsToken: string;
 
 let seededCustomerIds: string[] = [];
 let seededBookingIds: string[] = [];
+let subscriptionFixtureId: string | undefined;
 
 async function api(path: string, options: RequestInit = {}): Promise<{ status: number; body: any; headers: Headers }> {
   const url = `${baseUrl}${path}`;
@@ -206,7 +209,7 @@ async function run() {
     // 2 Cancelled: 250, 350 (Must NOT be in completed revenue)
     // 2 Pending: 150, 180
     // 2 Confirmed: 220, 280
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = parseDateFilter({ period: 'today' }).startStr;
 
     const bookingsToCreate = [
       // Completed 1
@@ -631,6 +634,79 @@ async function run() {
       `Admin without reports.view receives HTTP 403 on /api/reports/orders (Received: ${restrictedOrdersReportRes.status})`
     );
 
+    console.log('\n--- Test Group 8: Cairo Boundaries and Cross-Period Bookings ---');
+    const cairoDay = parseDateFilter({ period: 'custom', startDate: '2026-12-04', endDate: '2026-12-04' });
+    assert(cairoDay.start.toISOString() === '2026-12-03T22:00:00.000Z', 'Cairo winter day starts at the correct UTC instant');
+    assert(cairoDay.end.toISOString() === '2026-12-04T21:59:59.999Z', 'Cairo winter day ends at the correct UTC instant');
+    const dstDay = parseDateFilter({ period: 'custom', startDate: '2026-04-24', endDate: '2026-04-24' });
+    assert(dstDay.end.getTime() - dstDay.start.getTime() + 1 === 23 * 60 * 60 * 1000, 'Cairo DST transition is a 23-hour day');
+
+    const previousDate = parseDateFilter({ period: 'yesterday' }).startStr;
+    const backdated = await Booking.create({
+      ...bookingsToCreate[0],
+      id: `CLN-${testPrefix}-201`,
+      date: previousDate,
+      basePrice: 101.25,
+      finalPrice: 101.25,
+      scheduledStart: '21:00',
+      scheduledEnd: '22:00',
+    });
+    seededBookingIds.push(backdated.id);
+    const headers = { Authorization: `Bearer ${adminReportsToken}` };
+    const [periodAnalytics, previousOrders] = await Promise.all([
+      api('/api/analytics?period=today', { headers }),
+      api('/api/reports/orders?period=yesterday', { headers }),
+    ]);
+    const comparisons = periodAnalytics.body.data.comparisons;
+    assert(comparisons.orders.current === 11, 'Order created today for a different visit date is excluded from today');
+    assert(comparisons.orders.previous === 1, 'Order is counted only in the previous visit period');
+    assert(previousOrders.body.data.summary.averageOrderValue === 101.25, 'Fractional average order value is preserved');
+    assert(comparisons.averageOrderValue.previous === 101.25, 'Analytics and Orders report agree on fractional AOV');
+    assert(comparisons.revenue.growthPercent === Math.round((comparisons.revenue.current / 101.25 - 1) * 1000) / 10, 'Revenue growth uses the actual previous period');
+
+    const previousAnalytics = await api('/api/analytics?period=yesterday', { headers });
+    assert(previousAnalytics.body.data.peakHours.some((hour: { hour24: number; count: number }) =>
+      hour.hour24 === 21 && hour.count === 1), 'Peak hours include evening appointments after 8 PM');
+
+    console.log('\n--- Test Group 9: Subscription Cohort Reconciliation ---');
+    subscriptionFixtureId = `reports-${testPrefix}`;
+    const serviceId = subscriptionFixtureId;
+    const planId = subscriptionFixtureId;
+    const subscriptionId = subscriptionFixtureId;
+    await prisma.service.create({
+      data: { id: serviceId, title: 'Test service', titleEn: 'Test service', category: 'car', image: '', price: 200 },
+    });
+    await prisma.subscriptionPlan.create({
+      data: { id: planId, serviceId, name: 'Test plan', visitCount: 1, price: 200 },
+    });
+    await prisma.subscription.create({
+      data: {
+        id: subscriptionId, customerName: 'Test customer', customerPhone: '01000000001', planId, serviceId,
+        serviceSnapshot: {}, planSnapshot: {}, address: {}, totalVisits: 1, remainingVisits: 0,
+        price: 200, status: 'completed', startDate: new Date(), endDate: new Date(),
+        renewedToId: 'test-renewal',
+        visits: {
+          create: {
+            id: subscriptionId, customerName: 'Test customer', customerPhone: '01000000001', serviceId,
+            visitIndex: 1, date: todayStr, time: '10:00 – 11:00', timeSlotStart: '10:00',
+            scheduledStart: '10:00', scheduledEnd: '11:00', serviceSnapshot: {}, address: {},
+            status: 'completed', createdAt: parseDateFilter({ period: 'yesterday' }).start,
+          },
+        },
+      },
+    });
+    const [subReport, subAnalytics] = await Promise.all([
+      api('/api/reports/subscriptions?period=today', { headers }),
+      api('/api/analytics?period=today', { headers }),
+    ]);
+    assert(subReport.status === 200 && subAnalytics.status === 200, 'Subscription report and analytics endpoints respond');
+    const subscriptionSummary = subReport.body.data.summary;
+    const subscriptionAnalytics = subAnalytics.body.data.subscriptionsAnalytics;
+    assert(subscriptionSummary.totalVisits === 1 && subscriptionAnalytics.totalVisits === 1, 'Both count visits for the same subscription cohort');
+    assert(subscriptionSummary.completedVisits === 1 && subscriptionAnalytics.completedVisits === 1, 'Both agree on completed subscription visits');
+    assert(subscriptionSummary.renewalRate === 100 && subscriptionAnalytics.renewalRate === 100, 'Both agree on renewal rate for eligible subscriptions');
+    assert(subAnalytics.body.data.comparisons.subscriptions.revenue.current === subscriptionSummary.subscriptionRevenue, 'Subscription values agree across endpoints');
+
     console.log('\n====================================================');
     console.log('🎉 ALL REPORTS & ANALYTICS TESTS PASSED WITH 100% SUCCESS!');
     console.log('====================================================\n');
@@ -642,6 +718,12 @@ async function run() {
     }
     if (seededBookingIds.length > 0) {
       await Booking.deleteMany({ id: { $in: seededBookingIds } });
+    }
+    if (subscriptionFixtureId) {
+      await prisma.subscriptionVisit.deleteMany({ where: { subscriptionId: subscriptionFixtureId } });
+      await prisma.subscription.deleteMany({ where: { id: subscriptionFixtureId } });
+      await prisma.subscriptionPlan.deleteMany({ where: { id: subscriptionFixtureId } });
+      await prisma.service.deleteMany({ where: { id: subscriptionFixtureId } });
     }
     await Role.deleteMany({ id: { $in: ['role-reports-test', 'role-no-reports-test'] } });
     await AdminUser.deleteMany({ username: { $in: ['admin_reports_audit', 'admin_no_reports_audit'] } });

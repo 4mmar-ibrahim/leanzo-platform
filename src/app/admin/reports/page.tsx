@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   BarChart3,
@@ -58,10 +58,12 @@ export default function AdminReportsPage() {
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const requestVersion = useRef(0);
   const [reportData, setReportData] = useState<any>(null);
 
   const fetchReport = useCallback(async () => {
     if (!canViewReports) return;
+    const version = ++requestVersion.current;
     setIsLoading(true);
     try {
       const params = {
@@ -100,11 +102,14 @@ export default function AdminReportsPage() {
           res = await cleanzoApi.admin.reports.getOverview(params);
           break;
       }
-      setReportData(res || {});
-    } catch (err: any) {
+      if (version !== requestVersion.current) return;
+      setReportData(res ?? null);
+    } catch {
+      if (version !== requestVersion.current) return;
+      setReportData(null);
       toast.error('حدث خطأ أثناء تحميل بيانات التقرير من الخادم');
     } finally {
-      setIsLoading(false);
+      if (version === requestVersion.current) setIsLoading(false);
     }
   }, [activeTab, period, startDate, endDate, canViewReports]);
 
@@ -120,6 +125,7 @@ export default function AdminReportsPage() {
 
   // Export functionality
   const handleExport = (format: 'csv' | 'excel' | 'print') => {
+    if (isLoading || !reportData) return;
     if (format === 'print') {
       let reportTitle = 'تقرير تشغيلي موحد';
       let tableHeaders: string[] = [];
@@ -130,9 +136,9 @@ export default function AdminReportsPage() {
       if (sum.totalOrders !== undefined || sum.totalRevenue !== undefined) {
         summaryCards = [
           { label: 'إجمالي الطلبات', value: sum.totalOrders ?? 0 },
-          { label: 'الطلبات المكتملة', value: sum.completedOrders ?? 0, note: `${sum.completionRate || 0}% نسبة الإنجاز` },
-          { label: 'إجمالي الإيرادات', value: `${(sum.totalRevenue || 0).toLocaleString()} ج.م` },
-          { label: 'متوسط قيمة الطلب', value: `${(sum.avgOrderValue || 0).toLocaleString()} ج.م` },
+          { label: 'الطلبات المكتملة', value: sum.completedOrders ?? sum.completedCount ?? 0, note: sum.completionRate == null ? undefined : `${sum.completionRate}% نسبة الإنجاز` },
+          { label: 'إجمالي الإيرادات', value: `${(sum.completedRevenue ?? sum.totalRevenue ?? 0).toLocaleString()} ج.م` },
+          { label: 'متوسط قيمة الطلب', value: sum.averageOrderValue == null ? 'لا توجد بيانات' : `${Number(sum.averageOrderValue).toLocaleString()} ج.م` },
         ];
       }
 
@@ -156,7 +162,7 @@ export default function AdminReportsPage() {
           o.category === 'car' ? '🚗 سيارات' : '🏠 منازل',
           `${o.date || ''} ${o.time || ''}`,
           o.governorate || '-',
-          `${o.finalPrice || o.price || 0} ج.م`,
+          `${o.finalPrice ?? o.price ?? 0} ج.م`,
           statusMap[o.status] || o.status,
         ]);
       } else if (activeTab === 'customers') {
@@ -399,6 +405,7 @@ export default function AdminReportsPage() {
           <ClearStatsButton onRefresh={fetchReport} />
 
           <button
+            disabled={isLoading || !reportData}
             onClick={() => handleExport('csv')}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors shadow-xs"
           >
@@ -407,6 +414,7 @@ export default function AdminReportsPage() {
           </button>
 
           <button
+            disabled={isLoading || !reportData}
             onClick={() => handleExport('excel')}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors shadow-xs"
           >
@@ -415,6 +423,7 @@ export default function AdminReportsPage() {
           </button>
 
           <button
+            disabled={isLoading || !reportData}
             onClick={() => handleExport('print')}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-[#0866C6] hover:bg-[#06529E] text-white shadow-xs cursor-pointer transition-colors"
           >
@@ -586,6 +595,13 @@ export default function AdminReportsPage() {
         <div className="p-8 text-center rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <RefreshCw className="w-6 h-6 text-sky-500 animate-spin mx-auto mb-2" />
           <span className="text-xs text-slate-400">جاري حساب وتجميع البيانات من قاعدة البيانات...</span>
+        </div>
+      ) : !reportData ? (
+        <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+          <p>تعذّر تحميل بيانات التقرير.</p>
+          <button type="button" onClick={fetchReport} className="mt-3 min-h-11 rounded-xl bg-[#0866C6] px-4 text-white">
+            إعادة المحاولة
+          </button>
         </div>
       ) : (
         <>

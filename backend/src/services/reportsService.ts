@@ -6,6 +6,8 @@ import { LocationGovernorate } from '../models/Location.js';
 import { Coupon } from '../models/Coupon.js';
 import { CouponUsage } from '../models/CouponUsage.js';
 import { Technician } from '../models/Technician.js';
+import { parseTimeToMinutes } from '../utils/timeFormat.js';
+import { getCairoDateFromDate } from './availabilityService.js';
 
 export type ReportPeriod =
   | 'today'
@@ -41,7 +43,8 @@ export interface ParsedDateRange {
  */
 export function parseDateFilter(filter: ReportFilter = {}): ParsedDateRange {
   const period = (filter.period || 'this_month') as ReportPeriod;
-  const now = new Date();
+  const now = new Date(getCairoDateFromDate(new Date()) + 'T00:00:00.000Z');
+  const calendarDate = (...parts: Parameters<typeof Date.UTC>) => new Date(Date.UTC(...parts));
 
   let start: Date;
   let end: Date;
@@ -50,50 +53,50 @@ export function parseDateFilter(filter: ReportFilter = {}): ParsedDateRange {
 
   switch (period) {
     case 'today': {
-      start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      start = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0);
+      end = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999);
       // Previous: Yesterday
-      prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
-      prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59, 59, 999);
+      prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 0, 0, 0, 0);
+      prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 23, 59, 59, 999);
       break;
     }
     case 'yesterday': {
-      start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 0, 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 23, 59, 59, 999);
+      start = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 0, 0, 0, 0);
+      end = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 1, 23, 59, 59, 999);
       // Previous: Day before yesterday
-      prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2, 0, 0, 0, 0);
-      prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2, 23, 59, 59, 999);
+      prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 2, 0, 0, 0, 0);
+      prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 2, 23, 59, 59, 999);
       break;
     }
     case 'last_7_days': {
-      start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      start = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 6, 0, 0, 0, 0);
+      end = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999);
       // Previous: 7 days before that
-      prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13, 0, 0, 0, 0);
-      prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 23, 59, 59, 999);
+      prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 13, 0, 0, 0, 0);
+      prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 7, 23, 59, 59, 999);
       break;
     }
     case 'last_30_days': {
-      start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29, 0, 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      start = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29, 0, 0, 0, 0);
+      end = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999);
       // Previous: 30 days before that
-      prevStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 59, 0, 0, 0, 0);
-      prevEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 23, 59, 59, 999);
+      prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 59, 0, 0, 0, 0);
+      prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 30, 23, 59, 59, 999);
       break;
     }
     case 'last_month': {
       // First day of last month
-      start = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
+      start = calendarDate(now.getUTCFullYear(), now.getUTCMonth() - 1, 1, 0, 0, 0, 0);
       // Last day of last month
-      end = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+      end = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999);
       // Previous: Month before that
-      prevStart = new Date(now.getFullYear(), now.getMonth() - 2, 1, 0, 0, 0, 0);
-      prevEnd = new Date(now.getFullYear(), now.getMonth() - 1, 0, 23, 59, 59, 999);
+      prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth() - 2, 1, 0, 0, 0, 0);
+      prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth() - 1, 0, 23, 59, 59, 999);
       break;
     }
     case 'this_year': {
-      start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
-      end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
+      start = calendarDate(now.getUTCFullYear(), 0, 1, 0, 0, 0, 0);
+      end = calendarDate(now.getUTCFullYear(), 11, 31, 23, 59, 59, 999);
       // Previous: Entire last year
       prevStart = new Date(now.getFullYear() - 1, 0, 1, 0, 0, 0, 0);
       prevEnd = new Date(now.getFullYear() - 1, 11, 31, 23, 59, 59, 999);
@@ -108,26 +111,26 @@ export function parseDateFilter(filter: ReportFilter = {}): ParsedDateRange {
         prevStart = new Date(prevEnd.getTime() - durationMs);
       } else {
         // Fallback to this month if custom range is incomplete
-        start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-        end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-        prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
-        prevEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+        start = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0);
+        end = calendarDate(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999);
+        prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth() - 1, 1, 0, 0, 0, 0);
+        prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999);
       }
       break;
     }
     case 'all': {
-      start = new Date(2020, 0, 1, 0, 0, 0, 0);
-      end = new Date(2035, 11, 31, 23, 59, 59, 999);
-      prevStart = new Date(2010, 0, 1, 0, 0, 0, 0);
-      prevEnd = new Date(2019, 11, 31, 23, 59, 59, 999);
+      start = calendarDate(2020, 0, 1, 0, 0, 0, 0);
+      end = calendarDate(2035, 11, 31, 23, 59, 59, 999);
+      prevStart = calendarDate(2010, 0, 1, 0, 0, 0, 0);
+      prevEnd = calendarDate(2019, 11, 31, 23, 59, 59, 999);
       break;
     }
     case 'this_month':
     default: {
-      start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      prevStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
-      prevEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
+      start = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0);
+      end = calendarDate(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999);
+      prevStart = calendarDate(now.getUTCFullYear(), now.getUTCMonth() - 1, 1, 0, 0, 0, 0);
+      prevEnd = calendarDate(now.getUTCFullYear(), now.getUTCMonth(), 0, 23, 59, 59, 999);
       break;
     }
   }
@@ -135,29 +138,37 @@ export function parseDateFilter(filter: ReportFilter = {}): ParsedDateRange {
   const formatStr = (d: Date) => d.toISOString().split('T')[0];
 
   return {
-    start,
-    end,
+    start: startOfCairoDay(start),
+    end: new Date(startOfCairoDay(new Date(end.getTime() + 1)).getTime() - 1),
     startStr: formatStr(start),
     endStr: formatStr(end),
-    prevStart,
-    prevEnd,
+    prevStart: startOfCairoDay(prevStart),
+    prevEnd: new Date(startOfCairoDay(new Date(prevEnd.getTime() + 1)).getTime() - 1),
     prevStartStr: formatStr(prevStart),
     prevEndStr: formatStr(prevEnd),
     periodName: period,
   };
 }
 
-/**
- * Builds standard query for bookings in the specified range.
- * Supports date string range ($gte startStr, $lte endStr) and/or createdAt range.
- */
-function buildBookingDateQuery(range: ParsedDateRange) {
-  return {
-    $or: [
-      { date: { $gte: range.startStr, $lte: range.endStr } },
-      { createdAt: { $gte: range.start, $lte: range.end } },
-    ],
-  };
+// Find the first instant of the Cairo calendar day, including days when DST
+// skips local midnight. Calendar markers themselves are represented in UTC.
+function startOfCairoDay(marker: Date): Date {
+  const date = marker.toISOString().slice(0, 10);
+  let before = Date.parse(date) - 12 * 60 * 60 * 1000;
+  let after = Date.parse(date) + 12 * 60 * 60 * 1000;
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (getCairoDateFromDate(new Date(middle)) < date) {
+      before = middle;
+    } else {
+      after = middle;
+    }
+  }
+  return new Date(after);
+}
+
+function buildBookingDateQuery(range: Pick<ParsedDateRange, 'startStr' | 'endStr'>) {
+  return { date: { $gte: range.startStr, $lte: range.endStr } };
 }
 
 /**
@@ -171,6 +182,12 @@ export function calculateGrowth(current: number, previous: number): number | nul
   }
   const delta = current - previous;
   return Math.round((delta / previous) * 100 * 10) / 10;
+}
+
+function getCompletedFinancials<T extends Pick<IBooking, 'status' | 'finalPrice'>>(bookings: T[]) {
+  const completed = bookings.filter((booking) => booking.status === 'completed');
+  const revenue = completed.reduce((sum, booking) => sum + (Number(booking.finalPrice) || 0), 0);
+  return { completed, revenue, average: completed.length ? revenue / completed.length : null };
 }
 
 // ==========================================
@@ -200,30 +217,20 @@ export async function getReportsOverview(filter: ReportFilter = {}) {
   ]);
 
   const totalOrders = bookings.length;
-  const completedBookings = bookings.filter((b) => b.status === 'completed');
+  const { completed: completedBookings, revenue: completedRevenue, average: averageOrderValue } = getCompletedFinancials<IBooking>(bookings);
   const cancelledBookings = bookings.filter((b) => b.status === 'cancelled');
   const pendingBookings = bookings.filter((b) => b.status === 'pending');
   const inProgressBookings = bookings.filter((b) =>
     ['confirmed', 'assigned', 'in_progress'].includes(b.status)
   );
 
-  // Financials: Strictly completed revenue
-  const completedRevenue = completedBookings.reduce(
-    (sum, b) => sum + (Number(b.finalPrice) || 0),
-    0
-  );
-  const totalDiscounts = bookings.reduce(
+  const totalDiscounts = completedBookings.reduce(
     (sum, b) => sum + (Number(b.discount) || 0),
     0
   );
   const grossPotentialRevenue = bookings
     .filter((b) => b.status !== 'cancelled')
     .reduce((sum, b) => sum + (Number(b.finalPrice) || 0), 0);
-
-  const averageOrderValue =
-    completedBookings.length > 0
-      ? Math.round(completedRevenue / completedBookings.length)
-      : null;
 
   const cancellationRate =
     totalOrders > 0
@@ -274,12 +281,7 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
       isDeleted: { $ne: true },
       createdAt: { $gte: range.start, $lte: range.end },
     }),
-    Booking.find({
-      $or: [
-        { date: { $gte: range.startStr, $lte: range.endStr } },
-        { createdAt: { $gte: range.start, $lte: range.end } },
-      ],
-    })
+    Booking.find(buildBookingDateQuery(range))
       .select('customerId customerPhone customerName serviceSnapshot address status finalPrice')
       .lean(),
   ]);
@@ -441,7 +443,7 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
     ordersByGovernorateMap[gov] = (ordersByGovernorateMap[gov] || 0) + 1;
 
     // By date string
-    const dStr = b.date || (b.createdAt ? b.createdAt.toISOString().split('T')[0] : range.startStr);
+    const dStr = b.date || (b.createdAt ? getCairoDateFromDate(b.createdAt) : range.startStr);
     if (!ordersTimelineMap[dStr]) {
       ordersTimelineMap[dStr] = { count: 0, completedRevenue: 0 };
     }
@@ -452,7 +454,7 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
   });
 
   const averageOrderValue =
-    completedCount > 0 ? Math.round(completedRevenue / completedCount) : null;
+    completedCount > 0 ? (completedRevenue / completedCount) : null;
   const averageDurationMinutes =
     totalOrders > 0 ? Math.round(totalDurationMinutes / totalOrders) : 0;
 
@@ -569,7 +571,7 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
       revenueByPaymentMethodMap[resolvedMethod].revenue += finalPrice;
 
       // Timeline
-      const dStr = b.date || (b.createdAt ? b.createdAt.toISOString().split('T')[0] : range.startStr);
+      const dStr = b.date || (b.createdAt ? getCairoDateFromDate(b.createdAt) : range.startStr);
       revenueTimelineMap[dStr] = (revenueTimelineMap[dStr] || 0) + finalPrice;
     }
   });
@@ -711,7 +713,7 @@ export async function getServicesReport(filter: ReportFilter = {}) {
 
   const allServiceStats = Object.values(serviceStatsMap).map((item) => ({
     ...item,
-    averageOrderValue: item.completedCount > 0 ? Math.round(item.revenue / item.completedCount) : null,
+    averageOrderValue: item.completedCount > 0 ? (item.revenue / item.completedCount) : null,
   }));
 
   const activeServicesCount = services.filter((s) => (s as any).active ?? (s.available !== false && !s.isArchived)).length;
@@ -848,7 +850,7 @@ export async function getCouponsReport(filter: ReportFilter = {}) {
     }).lean(),
   ]);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getCairoDateFromDate(new Date());
   let activeCouponsCount = 0;
   let expiredCouponsCount = 0;
 
@@ -938,9 +940,9 @@ export async function getBookingsReport(filter: ReportFilter = {}) {
     if (b.status === 'completed') completedCount++;
     if (b.status === 'cancelled') cancelledCount++;
 
-    const d = new Date(b.date);
-    if (!isNaN(d.getDay())) {
-      dayOfWeekMap[d.getDay()] = (dayOfWeekMap[d.getDay()] || 0) + 1;
+    const d = new Date(b.date + 'T00:00:00Z');
+    if (!isNaN(d.getUTCDay())) {
+      dayOfWeekMap[d.getUTCDay()] = (dayOfWeekMap[d.getUTCDay()] || 0) + 1;
     }
 
     // Time slot analysis
@@ -984,12 +986,10 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
   const currBookings = await Booking.find(currQuery).lean();
 
   // Previous period bookings
-  const prevQuery = {
-    $or: [
-      { date: { $gte: range.prevStartStr, $lte: range.prevEndStr } },
-      { createdAt: { $gte: range.prevStart, $lte: range.prevEnd } },
-    ],
-  };
+  const prevQuery = buildBookingDateQuery({
+    startStr: range.prevStartStr,
+    endStr: range.prevEndStr,
+  });
   const prevBookings = await Booking.find(prevQuery).lean();
 
   // Customer counts
@@ -1006,28 +1006,12 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
 
   // Current period metrics
   const currTotalOrders = currBookings.length;
-  const currCompletedBookings = currBookings.filter((b) => b.status === 'completed');
+  const { completed: currCompletedBookings, revenue: currRevenue, average: currAOV } =
+    getCompletedFinancials(currBookings);
   const currCancelledBookings = currBookings.filter((b) => b.status === 'cancelled');
-  const currRevenue = currCompletedBookings.reduce(
-    (sum, b) => sum + (Number(b.finalPrice) || 0),
-    0
-  );
-  const currAOV =
-    currCompletedBookings.length > 0
-      ? Math.round(currRevenue / currCompletedBookings.length)
-      : null;
 
-  // Previous period metrics
   const prevTotalOrders = prevBookings.length;
-  const prevCompletedBookings = prevBookings.filter((b) => b.status === 'completed');
-  const prevRevenue = prevCompletedBookings.reduce(
-    (sum, b) => sum + (Number(b.finalPrice) || 0),
-    0
-  );
-  const prevAOV =
-    prevCompletedBookings.length > 0
-      ? Math.round(prevRevenue / prevCompletedBookings.length)
-      : null;
+  const { revenue: prevRevenue, average: prevAOV } = getCompletedFinancials(prevBookings);
 
   // Mathematically calculated true growth percentages
   const customerGrowth = calculateGrowth(currCustomers, prevCustomers);
@@ -1058,43 +1042,19 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
   const carOrders = currBookings.filter((b) => b.category === 'car').length;
   const homeOrders = currBookings.filter((b) => b.category === 'home').length;
   const carPercentage =
-    currTotalOrders > 0 ? Math.round((carOrders / currTotalOrders) * 100) : 50;
+    currTotalOrders > 0 ? Math.round((carOrders / currTotalOrders) * 100) : 0;
   const homePercentage =
-    currTotalOrders > 0 ? Math.round((homeOrders / currTotalOrders) * 100) : 50;
-
-  // Peak booking hours distribution (09:00 to 20:00)
-  const hourSlots = [
-    { hour: '9 ص', h: 9 },
-    { hour: '10 ص', h: 10 },
-    { hour: '11 ص', h: 11 },
-    { hour: '12 م', h: 12 },
-    { hour: '1 م', h: 13 },
-    { hour: '2 م', h: 14 },
-    { hour: '3 م', h: 15 },
-    { hour: '4 م', h: 16 },
-    { hour: '5 م', h: 17 },
-    { hour: '6 م', h: 18 },
-    { hour: '7 م', h: 19 },
-    { hour: '8 م', h: 20 },
-  ];
+    currTotalOrders > 0 ? Math.round((homeOrders / currTotalOrders) * 100) : 0;
 
   const hourCounts: Record<number, number> = {};
   currBookings.forEach((b) => {
-    let h = 11;
-    if (b.timeSlotStart) {
-      const parts = b.timeSlotStart.split(':');
-      h = parseInt(parts[0], 10);
-    } else if (b.time) {
-      const match = b.time.match(/(\d{1,2})/);
-      if (match) {
-        h = parseInt(match[1], 10);
-        if ((b.time.includes('م') || b.time.toLowerCase().includes('pm')) && h < 12) {
-          h += 12;
-        }
-      }
-    }
-    hourCounts[h] = (hourCounts[h] || 0) + 1;
+    const time = b.scheduledStart || b.timeSlotStart || b.time;
+    if (!time || !/\d{1,2}:\d{2}/.test(time)) return;
+    const h = Math.floor(parseTimeToMinutes(time) / 60);
+    if (h >= 0 && h < 24) hourCounts[h] = (hourCounts[h] || 0) + 1;
   });
+  const hours = Object.keys(hourCounts).map(Number).sort((a, b) => a - b);
+  const hourSlots = hours.map((h) => ({ h, hour: `${h % 12 || 12} ${h < 12 ? 'ص' : 'م'}` }));
 
   const maxHourCount = Math.max(...Object.values(hourCounts), 1);
   const peakHours = hourSlots.map((slot) => {
@@ -1110,23 +1070,19 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
   });
 
     // Subscriptions KPI & Growth from PostgreSQL
-    const [currSubs, prevSubs, subPlans, currVisits, currCashbacks] = await Promise.all([
+    const [currSubs, prevSubs, subPlans] = await Promise.all([
       prisma.subscription.findMany({
-        where: { createdAt: { gte: range.start, lte: range.end } },
-        include: { plan: true },
+        where: filter.period === 'all' ? {} : { createdAt: { gte: range.start, lte: range.end } },
+        include: { plan: true, visits: true, cashbacks: true },
       }),
       prisma.subscription.findMany({
         where: { createdAt: { gte: range.prevStart, lte: range.prevEnd } },
       }),
       prisma.subscriptionPlan.findMany({ include: { service: true } }),
-      prisma.subscriptionVisit.findMany({
-        where: { createdAt: { gte: range.start, lte: range.end } },
-      }),
-      prisma.subscriptionCashback.findMany({
-        where: { createdAt: { gte: range.start, lte: range.end } },
-      }),
     ]);
 
+    const currVisits = currSubs.flatMap((sub) => sub.visits);
+    const currCashbacks = currSubs.flatMap((sub) => sub.cashbacks);
     const currSubsCount = currSubs.length;
     const prevSubsCount = prevSubs.length;
     const subsGrowth = calculateGrowth(currSubsCount, prevSubsCount);
@@ -1147,10 +1103,9 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
     const prevSubscribers = new Set(prevSubs.map((s) => s.customerPhone)).size;
     const subscribersGrowth = calculateGrowth(currSubscribers, prevSubscribers);
 
-    const currCompletedSubs = currSubs.filter((s) => s.status === 'completed').length;
-    const currExpiredSubs = currSubs.filter((s) => s.status === 'expired').length;
-    const currRenewedSubs = currSubs.filter((s) => Boolean(s.renewedToId)).length;
-    const currEligibleRenewal = currCompletedSubs + currExpiredSubs;
+    const eligibleSubs = currSubs.filter(isEligibleForRenewal);
+    const currRenewedSubs = eligibleSubs.filter((s) => Boolean(s.renewedToId)).length;
+    const currEligibleRenewal = eligibleSubs.length;
     const currRenewalRate =
       currEligibleRenewal > 0 ? Math.round((currRenewedSubs / currEligibleRenewal) * 100) : 0;
 
@@ -1213,8 +1168,8 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
         cashbackUsed,
         carSubscriptions: currCarSubs,
         homeSubscriptions: currHomeSubs,
-        carPercentage: currSubsCount > 0 ? Math.round((currCarSubs / currSubsCount) * 100) : 50,
-        homePercentage: currSubsCount > 0 ? Math.round((currHomeSubs / currSubsCount) * 100) : 50,
+        carPercentage: currSubsCount > 0 ? Math.round((currCarSubs / currSubsCount) * 100) : 0,
+        homePercentage: currSubsCount > 0 ? Math.round((currHomeSubs / currSubsCount) * 100) : 0,
         topPlans,
       },
       efficiency: {
@@ -1254,9 +1209,9 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
   let confirmedOrders = 0;
   let assignedOrders = 0;
   let inProgressOrders = 0;
-  let completedOrders = 0;
+  const { completed, revenue: completedRevenue, average: averageOrderValue } = getCompletedFinancials<IBooking>(bookings);
+  const completedOrders = completed.length;
   let cancelledOrders = 0;
-  let completedRevenue = 0;
 
   const serviceCounts: Record<string, number> = {};
 
@@ -1285,10 +1240,6 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
       case 'in_progress':
         inProgressOrders++;
         break;
-      case 'completed':
-        completedOrders++;
-        completedRevenue += Number(b.finalPrice) || 0;
-        break;
       case 'cancelled':
         cancelledOrders++;
         break;
@@ -1297,8 +1248,8 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
     const sTitle = b.serviceSnapshot?.title || 'خدمة كلينزو';
     serviceCounts[sTitle] = (serviceCounts[sTitle] || 0) + 1;
 
-    const d = new Date(b.date);
-    const dayIndex = isNaN(d.getDay()) ? 4 : d.getDay();
+    const d = new Date(b.date + 'T00:00:00Z');
+    const dayIndex = d.getUTCDay();
     if (daysMap[dayIndex]) {
       daysMap[dayIndex].ord += 1;
       if (b.status === 'completed') {
@@ -1307,8 +1258,6 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
     }
   });
 
-  const averageOrderValue =
-    completedOrders > 0 ? Math.round(completedRevenue / completedOrders) : null;
 
   // Most popular service
   let popularServiceName = 'لا توجد طلبات مسجلة';
@@ -1358,6 +1307,11 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
 // ==========================================
 // 11. SUBSCRIPTIONS REPORT (PostgreSQL Single Source of Truth)
 // ==========================================
+function isEligibleForRenewal(subscription: { status: string; endDate: Date }) {
+  return subscription.status === 'completed' || subscription.status === 'expired' ||
+    (subscription.status === 'active' && subscription.endDate < new Date());
+}
+
 export async function getSubscriptionsReport(filter: ReportFilter = {}) {
   const range = parseDateFilter(filter);
   const now = new Date();
@@ -1416,13 +1370,10 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
     (s) => s.status === 'expired' || (s.status === 'active' && s.endDate < now)
   ).length;
 
-  const renewedSubscriptions = subs.filter((s) => Boolean(s.renewedToId)).length;
-  const nonRenewedSubscriptions = Math.max(
-    0,
-    completedSubscriptions + expiredSubscriptions - renewedSubscriptions
-  );
-
-  const eligibleForRenewal = completedSubscriptions + expiredSubscriptions;
+  const eligibleSubscriptions = subs.filter(isEligibleForRenewal);
+  const renewedSubscriptions = eligibleSubscriptions.filter((s) => Boolean(s.renewedToId)).length;
+  const eligibleForRenewal = eligibleSubscriptions.length;
+  const nonRenewedSubscriptions = eligibleForRenewal - renewedSubscriptions;
   const renewalRate =
     eligibleForRenewal > 0 ? Math.round((renewedSubscriptions / eligibleForRenewal) * 100) : 0;
 
@@ -1552,7 +1503,7 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
   // Subscriptions Timeline (daily distribution)
   const timelineMap: Record<string, { count: number; revenue: number; visits: number }> = {};
   for (const s of subs) {
-    const dStr = s.createdAt ? s.createdAt.toISOString().split('T')[0] : range.startStr;
+    const dStr = s.createdAt ? getCairoDateFromDate(s.createdAt) : range.startStr;
     if (!timelineMap[dStr]) {
       timelineMap[dStr] = { count: 0, revenue: 0, visits: 0 };
     }
@@ -1560,7 +1511,7 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
     timelineMap[dStr].revenue += s.price || 0;
   }
   for (const v of relevantVisits) {
-    const dStr = v.date || (v.createdAt ? v.createdAt.toISOString().split('T')[0] : range.startStr);
+    const dStr = v.date || (v.createdAt ? getCairoDateFromDate(v.createdAt) : range.startStr);
     if (timelineMap[dStr]) {
       timelineMap[dStr].visits++;
     }

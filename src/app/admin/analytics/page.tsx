@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   TrendingUp,
@@ -38,11 +38,13 @@ export default function AdminAnalyticsPage() {
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const requestVersion = useRef(0);
   const [analyticsData, setAnalyticsData] = useState<any>(null);
   const [topInsight, setTopInsight] = useState<any>(null);
 
   const fetchAnalytics = useCallback(async () => {
     if (!canViewAnalytics) return;
+    const version = ++requestVersion.current;
     setIsLoading(true);
     try {
       const [res, aiRes] = await Promise.all([
@@ -53,14 +55,15 @@ export default function AdminAnalyticsPage() {
         ),
         cleanzoApi.admin.getAIInsights().catch(() => []),
       ]);
-      setAnalyticsData(res || {});
-      if (Array.isArray(aiRes) && aiRes.length > 0) {
-        setTopInsight(aiRes[0]);
-      }
-    } catch (err: any) {
+      if (version !== requestVersion.current) return;
+      setAnalyticsData(res ?? null);
+      setTopInsight(Array.isArray(aiRes) ? aiRes[0] ?? null : null);
+    } catch {
+      if (version !== requestVersion.current) return;
+      setAnalyticsData(null);
       toast.error('حدث خطأ أثناء تحميل بيانات التحليلات من الخادم');
     } finally {
-      setIsLoading(false);
+      if (version === requestVersion.current) setIsLoading(false);
     }
   }, [period, startDate, endDate, canViewAnalytics]);
 
@@ -208,6 +211,13 @@ export default function AdminAnalyticsPage() {
         <div className="p-12 text-center rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <RefreshCw className="w-6 h-6 text-indigo-500 animate-spin mx-auto mb-2" />
           <span className="text-xs text-slate-400">جاري احتساب نسب النمو والفترات السابقة من قاعدة البيانات...</span>
+        </div>
+      ) : !analyticsData ? (
+        <div role="alert" className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+          <p>تعذّر تحميل بيانات التحليلات.</p>
+          <button type="button" onClick={fetchAnalytics} className="mt-3 min-h-11 rounded-xl bg-[#0866C6] px-4 text-white">
+            إعادة المحاولة
+          </button>
         </div>
       ) : (
         <>
@@ -409,7 +419,7 @@ export default function AdminAnalyticsPage() {
                   توزيع كثافة الحجوزات حسب ساعات اليوم (Peak Booking Hours)
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  ساعات الإقبال والضغط الميداني على فنيي كلينزو مستخرجة من مواعيد الحجوزات الفعلية
+                  عدد الحجوزات في كل ساعة بحسب وقت بداية الزيارة
                 </p>
               </div>
 
@@ -450,7 +460,7 @@ export default function AdminAnalyticsPage() {
             <div className="text-xs text-slate-500 pt-3 border-t border-slate-100 dark:border-slate-800">
               ساعات الذروة التشغيلية المرصودة:{' '}
               <strong className="text-slate-800 dark:text-slate-200">
-                {peakHours.filter((p: any) => p.isPeak).map((p: any) => p.hour).join('، ') || 'معدل الطلب متوازن وموزع على كافة الفترات'}
+                {peakHours.filter((p: any) => p.isPeak).map((p: any) => p.hour).join('، ') || 'لا توجد حجوزات بمواعيد مسجلة في هذه الفترة'}
               </strong>
             </div>
           </div>
