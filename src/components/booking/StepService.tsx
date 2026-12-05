@@ -24,6 +24,7 @@ import { formatDuration, getServiceTotalMinutes, cn } from '@/lib/utils';
 import { Service, ServicePackage, ServiceAddon, ServiceCategory } from '@/types';
 import { getServiceDisplayPrice } from '@/lib/pricing';
 import { resolveCategoryInfo } from '@/lib/services/categoryUtils';
+import { BookingServiceDetails } from './BookingServiceDetails';
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
 import { Dialog } from '@/components/ui/Dialog';
 import { Button } from '@/components/ui/Button';
@@ -58,6 +59,7 @@ export function StepService() {
 
   const [isLoadingCategory, setIsLoadingCategory] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
   const [modalService, setModalService] = useState<Service | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -229,7 +231,10 @@ export function StepService() {
                 key={cat.id || cat.slug || idx}
                 type="button"
                 id={`category-${cat.slug}-btn`}
-                onClick={() => setCategory(cat.slug as ServiceCategory)}
+                onClick={() => {
+                  setCategory(cat.slug as ServiceCategory);
+                  setExpandedServiceId(null);
+                }}
                 className={`relative px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl border-2 flex items-center justify-between text-center gap-3 transition-all cursor-pointer w-full ${
                   isSelected
                     ? 'category-card-selected'
@@ -521,6 +526,13 @@ export function StepService() {
                       </span>
                     </span>
                   </button>
+
+                  <BookingServiceDetails
+                    service={srv}
+                    isAr={isAr}
+                    expanded={expandedServiceId === srv.id}
+                    onToggle={() => setExpandedServiceId(current => current === srv.id ? null : srv.id)}
+                  />
 
                   {/* Prominent Button for Packages and Addons */}
                   {(hasPackages || hasAddons) && (

@@ -46,6 +46,7 @@ import { validateCustomerName, sanitizeNameString } from '@/lib/validation/nameV
 import { validateEgyptianPhone, normalizePhoneInput } from '@/lib/validation/phoneValidation';
 import { calculateItemizedPricing } from '@/lib/pricing';
 import { resolveCategoryInfo } from '@/lib/services/categoryUtils';
+import { BookingServiceDetails } from './BookingServiceDetails';
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
 
 /**
@@ -1020,16 +1021,7 @@ export function QuickBookingBottomSheet({
                 )}
                 {filteredServices.map((svc) => {
                   const isSelected = selectedItems.some(item => item.service.id === svc.id);
-                  const expanded = expandedServiceId === svc.id;
-                  const detailId = `quick-booking-service-${svc.id}`;
                   const serviceTitle = isAr ? svc.title : (svc.titleEn || autoTranslate(svc.title, 'en') || svc.title);
-                  const description = isAr ? (svc.description || svc.shortDescription) :
-                    (svc.descriptionEn || (svc.description && autoTranslate(svc.description, 'en')) || svc.shortDescriptionEn || svc.description || svc.shortDescription);
-                  const localizedList = (ar?: string[], en?: string[]) =>
-                    (isAr ? ar : en?.length ? en : ar?.map(item => autoTranslate(item, 'en') || item))?.filter(item => item.trim()) ?? [];
-                  const features = localizedList(svc.features, svc.featuresEn);
-                  const inclusions = localizedList(svc.inclusions, svc.inclusionsEn);
-                  const hasDetails = Boolean(description?.trim() || features.length || inclusions.length);
                   return (
                     <div
                       key={svc.id}
@@ -1096,44 +1088,12 @@ export function QuickBookingBottomSheet({
                           </span>
                         </span>
                       </button>
-                      {hasDetails && (
-                        <div className="mx-3 border-t border-[#DDE7EC] dark:border-[#133B61]">
-                          <button
-                            type="button"
-                            aria-expanded={expanded}
-                            aria-controls={detailId}
-                            aria-label={isAr ? `تفاصيل خدمة ${serviceTitle}` : `Details for ${serviceTitle}`}
-                            onClick={() => setExpandedServiceId(current => current === svc.id ? null : svc.id)}
-                            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-1 text-start text-xs font-bold text-[#0866C6] hover:text-[#06529E] focus-visible:outline-2 focus-visible:outline-[#0866C6] dark:text-sky-300"
-                          >
-                            {expanded ? (isAr ? 'إخفاء التفاصيل' : 'Hide details') : (isAr ? 'تفاصيل الخدمة' : 'Service details')}
-                            <ChevronDown aria-hidden="true" className={cn('size-4 shrink-0 transition-transform', expanded && 'rotate-180')} />
-                          </button>
-                          <div id={detailId} hidden={!expanded}>
-                            {expanded && (
-                              <div className="mb-3 space-y-3 rounded-xl bg-[#EAF8FC] p-3 text-xs text-[#07345C] dark:bg-[#082845] dark:text-slate-200">
-                                {description?.trim() && <p className="whitespace-pre-line break-words leading-relaxed">{description}</p>}
-                                {[
-                                  { label: isAr ? 'المميزات المشمولة' : 'Included features', items: features },
-                                  { label: isAr ? 'تفاصيل الخدمة المشمولة' : 'What’s included', items: inclusions },
-                                ].filter(group => group.items.length > 0).map(group => (
-                                  <div key={group.label} className="space-y-1.5">
-                                    <h5 className="font-bold text-[#07345C] dark:text-white">{group.label}</h5>
-                                    <ul className="space-y-1.5">
-                                      {group.items.map((item, index) => (
-                                        <li key={index} className="flex items-start gap-2 rounded-lg bg-white/75 px-2 py-1.5 dark:bg-slate-900/60">
-                                          <CheckCircle2 aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-[#0866C6] dark:text-sky-300" />
-                                          <span className="min-w-0 break-words">{item}</span>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                      <BookingServiceDetails
+                        service={svc}
+                        isAr={isAr}
+                        expanded={expandedServiceId === svc.id}
+                        onToggle={() => setExpandedServiceId(current => current === svc.id ? null : svc.id)}
+                      />
                     </div>
                   );
                 })}
