@@ -36,6 +36,22 @@ async function registerBookingWorker() {
   return registration;
 }
 
+function isChromePushServiceError(error: unknown) {
+  return error instanceof DOMException && error.name === 'AbortError' &&
+    error.message.toLowerCase().includes('push service error');
+}
+
+async function subscribeToBookingPush(manager: PushManager, publicKey: string) {
+  const options = { userVisibleOnly: true, applicationServerKey: decodeKey(publicKey) };
+  try {
+    return await manager.subscribe(options);
+  } catch (error) {
+    if (!isChromePushServiceError(error)) throw error;
+    const existing = await manager.getSubscription();
+    return existing ?? manager.subscribe(options);
+  }
+}
+
 export function AdminBookingPushButton() {
   const [publicKey, setPublicKey] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -93,7 +109,7 @@ export function AdminBookingPushButton() {
       const manager = registration.pushManager;
       let subscription = await manager.getSubscription();
       if (!subscription) {
-        created = await manager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeKey(publicKey) });
+        created = await subscribeToBookingPush(manager, publicKey);
         subscription = created;
       }
       await apiRequest(`${pushApi}/device`, {
@@ -105,7 +121,11 @@ export function AdminBookingPushButton() {
       toast.success('تم تفعيل إشعارات الطلبات على هذا الجهاز');
     } catch (error) {
       if (created) await created.unsubscribe().catch(() => {});
-      toast.error(error instanceof Error ? error.message : 'تعذر تغيير إشعارات الطلبات');
+      if (isChromePushServiceError(error)) {
+        toast.error('Chrome تعذّر عليه تسجيل الجهاز في خدمة الإشعارات. جرّب شبكة تانية واضغط تفعيل مرة أخرى.');
+      } else {
+        toast.error(error instanceof Error ? error.message : 'تعذر تغيير إشعارات الطلبات');
+      }
     } finally {
       setBusy(false);
     }
