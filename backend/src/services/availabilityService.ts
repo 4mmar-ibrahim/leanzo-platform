@@ -1,3 +1,4 @@
+import { formatSingleTimeTo12Hour } from '../utils/timeFormat.js';
 import { getExceptionIntervals, readBookingExceptions, type BookingException } from './bookingExceptionService.js';
 import { inDatabaseTransaction } from '../config/prisma.js';
 import { Booking, IBooking } from '../models/Booking.js';
@@ -1344,7 +1345,7 @@ export async function assertSlotAvailability(params: {
   if (slotStartMin < workStartMin) {
     const startStr = minutesToTimeString(slotStartMin);
     const err: any = new Error(
-      `الموعد المحدد (${startStr}) يقع قبل بداية ساعات العمل الرسمية (${settings.workingHoursStart})`
+      `الموعد المحدد (${formatSingleTimeTo12Hour(startStr, 'ar')}) يقع قبل بداية ساعات العمل الرسمية (${formatSingleTimeTo12Hour(settings.workingHoursStart, 'ar')})`
     );
     err.code = 'TIME_BEFORE_WORK_HOURS';
     err.status = 409;
@@ -1356,7 +1357,7 @@ export async function assertSlotAvailability(params: {
   if ((slotStartMin + timing.totalOccupiedMinutes) > completionLimit) {
     const endStr = minutesToTimeString(slotStartMin + timing.totalOccupiedMinutes);
     const err: any = new Error(
-      `الموعد المحدد ينتهي (${endStr}) بعد نهاية ساعات العمل الرسمية (${settings.workingHoursEnd})`
+      `الموعد المحدد ينتهي (${formatSingleTimeTo12Hour(endStr, 'ar')}) بعد نهاية ساعات العمل الرسمية (${formatSingleTimeTo12Hour(settings.workingHoursEnd, 'ar')})`
     );
     err.code = 'TIME_EXCEEDS_WORK_HOURS';
     err.status = 409;

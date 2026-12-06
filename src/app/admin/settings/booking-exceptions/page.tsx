@@ -1,5 +1,8 @@
 'use client';
 
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { TimePicker12 } from '@/components/common/TimePicker12';
+
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -156,12 +159,12 @@ export default function BookingExceptionsPage() {
           {draft.mode !== 'closed' && (
             <fieldset disabled={working} className="grid min-w-0 gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 sm:grid-cols-3 dark:border-slate-700 dark:bg-slate-800/40">
               <label className={field}>{draft.mode === 'hours' ? 'بداية العمل' : 'بداية الحجب'}
-                <input className={input} type="time" dir="ltr" required value={draft.start ?? ''} onChange={event => change({ start: event.target.value })} />
+                <TimePicker12 label="بداية الاستثناء" className="rounded-xl border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-800" required value={draft.start ?? ''} onChange={value => change({ start: value })} />
               </label>
               <label className={field}>{draft.mode === 'hours' ? 'نهاية العمل' : 'نهاية الحجب'}
                 {draft.end === '24:00'
                   ? <span className={`${input} flex items-center`}>منتصف الليل</span>
-                  : <input className={input} type="time" dir="ltr" required value={draft.end ?? ''} onChange={event => change({ end: event.target.value })} />}
+                  : <TimePicker12 label="نهاية الاستثناء" className="rounded-xl border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-800" required value={draft.end ?? ''} onChange={value => change({ end: value })} />}
               </label>
               <label className="flex min-h-11 items-center gap-2 text-xs font-semibold text-slate-700 sm:self-end dark:text-slate-300">
                 <input type="checkbox" className="size-4 accent-sky-600" checked={draft.end === '24:00'}
@@ -188,7 +191,7 @@ export default function BookingExceptionsPage() {
                           href={row.subscriptionId ? `/admin/subscriptions/${row.subscriptionId}` : `/admin/orders/${row.id}`}>
                           <bdi dir="ltr">{row.id}</bdi>
                         </Link>
-                        <bdi dir="ltr" className="font-mono">{row.date} {row.start}–{row.end}</bdi>
+                        <span><bdi dir="ltr">{row.date}</bdi> <TimeRangeDisplay start={row.start} end={row.end} /></span>
                       </li>
                     ))}
                   </ul>
@@ -246,7 +249,7 @@ export default function BookingExceptionsPage() {
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                     <span className="rounded-lg bg-sky-500/10 px-2 py-1 font-bold text-sky-700 dark:text-sky-300">{modes[rule.mode]}</span>
                     <span>{scopes[rule.scope]}</span>
-                    {rule.start && <span className="inline-flex items-center gap-1"><Clock className="size-3.5" aria-hidden="true" /><bdi dir="ltr" className="font-mono">{rule.start}–{rule.end}</bdi></span>}
+                    {rule.start && <span className="inline-flex items-center gap-1"><Clock className="size-3.5" aria-hidden="true" /><TimeRangeDisplay start={rule.start} end={rule.end} /></span>}
                   </div>
                 </div>
                 {canEdit && (

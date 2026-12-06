@@ -1,5 +1,7 @@
 'use client';
 
+import { formatTimeTo12Hour } from '@/lib/timeUtils';
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
@@ -29,7 +31,7 @@ import { OrderStatus, ServiceCategory } from '@/types';
 import { Sparkles, ShoppingBag } from 'lucide-react';
 import { apiGet } from '@/lib/api';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
-import { AdminBookingBadge } from '@/components/admin/orders/AdminBookingBadge';
+import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import GlobalFilterEngine, {
   GlobalFilterValues,
@@ -392,7 +394,7 @@ export default function AdminOrdersPage() {
     const rows = filtered
       .map(
         (o) =>
-          `"${o.id}","${o.service.title}","${o.category}","${o.date}","${o.time}","${o.finalPrice}","${o.status}"`
+          `"${o.id}","${o.service.title}","${o.category}","${o.date}","${formatTimeTo12Hour(o.time, { locale: 'ar' })}","${o.finalPrice}","${o.status}"`
       )
       .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -617,7 +619,7 @@ export default function AdminOrdersPage() {
                         </span>
                       )}
                     </div>
-                    <div>{statusBadge(order.status)}{order.itemType === 'normal' && <span className="ms-1"><AdminBookingBadge createdVia={order.raw.metadata?.createdVia} /></span>}{order.raw.metadata?.editedByAdminAt && <span className="ms-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل</span>}</div>
+                    <div>{statusBadge(order.status)}{order.itemType === 'normal' && <span className="ms-1"><AdminCreatedBadge createdVia={order.raw.metadata?.createdVia} /></span>}{order.raw.metadata?.editedByAdminAt && <span className="ms-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل</span>}</div>
                   </div>
 
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -655,6 +657,15 @@ export default function AdminOrdersPage() {
                           >
                             تفاصيل
                           </Link>
+                          {canDeleteOrder && (
+                            <button
+                              type="button"
+                              onClick={() => setOrderToDelete(order.raw)}
+                              className="min-h-11 rounded-lg bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-600 dark:text-rose-400"
+                            >
+                              حذف نهائياً
+                            </button>
+                          )}
                           {order.status === 'pending' && canChangeStatus && (
                             <button
                               onClick={() => handleQuickStatus(order.id, 'confirmed', 'تم استلام الطلب وتأكيده')}
@@ -798,7 +809,7 @@ export default function AdminOrdersPage() {
                       <td className="py-3.5 px-4 font-bold text-slate-900 dark:text-white">
                         {order.price} ج.م {isSub && <span className="text-[9px] font-normal text-slate-400">(زيارة)</span>}
                       </td>
-                      <td className="py-3.5 px-4">{statusBadge(order.status)}{order.itemType === 'normal' && <span className="ms-1"><AdminBookingBadge createdVia={order.raw.metadata?.createdVia} /></span>}{order.raw.metadata?.editedByAdminAt && <span className="ms-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل</span>}</td>
+                      <td className="py-3.5 px-4">{statusBadge(order.status)}{order.itemType === 'normal' && <span className="ms-1"><AdminCreatedBadge createdVia={order.raw.metadata?.createdVia} /></span>}{order.raw.metadata?.editedByAdminAt && <span className="ms-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل</span>}</td>
                       <td className="py-3.5 px-4">
                         {order.technicianName !== 'لم يُعيّن فني' ? (
                           <div className="font-semibold text-sky-600 dark:text-sky-400">

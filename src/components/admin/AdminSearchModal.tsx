@@ -1,5 +1,7 @@
 'use client';
 
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -196,7 +198,7 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
                   >
                     <span className="min-w-0 break-words">
                       <span className="block text-xs font-bold text-[#07345C] dark:text-white">{o.id}</span>
-                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{o.service.title} — {o.date} {o.time}</span>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">{o.service.title} — {o.date} <TimeRangeDisplay time={o.time} /></span>
                     </span>
                     <span className="text-xs font-bold text-[#0866C6] dark:text-sky-400">{o.finalPrice} ج.م</span>
                   </button>

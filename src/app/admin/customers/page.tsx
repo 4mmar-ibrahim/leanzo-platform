@@ -1,5 +1,6 @@
 'use client';
 
+import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
@@ -485,6 +486,9 @@ export default function AdminCustomersPage() {
                                 </span>
                               )}
                             </div>
+                            {customer.createdVia === 'admin' && (
+                              <div className="my-0.5"><AdminCreatedBadge createdVia={customer.createdVia} kind="customer" /></div>
+                            )}
                             {customer.discount ? (
                               <span className="text-[10px] text-emerald-500 font-semibold block">
                                 خصم VIP خاص {customer.discount}%
@@ -581,15 +585,16 @@ export default function AdminCustomersPage() {
                               onClick={async () => {
                                 if (
                                   !window.confirm(
-                                    `هل أنت متأكد من حذف حساب العميل "${customer.name}" نهائياً من قاعدة البيانات؟\n\nسيتم مسح بيانات الدخول ورقم الهاتف والبريد بالكامل ليتمكن من التسجيل من جديد كحساب جديد تماماً دون أي أثر قديم.`
+                                    `هل أنت متأكد من حذف حساب العميل "${customer.name}" نهائياً من قاعدة البيانات؟\n\nسيتم مسح بيانات الدخول ورقم الهاتف والبريد بالكامل ويظل سجل الطلبات السابق محفوظاً.`
                                   )
                                 )
                                   return;
 
                                 try {
                                   await cleanzoApi.admin.deleteCustomer(custId);
-                                } catch {
-                                  // handled
+                                } catch (error) {
+                                  toast.error(error instanceof Error ? error.message : 'فشل حذف حساب العميل');
+                                  return;
                                 }
                                 deleteCustomer(custId);
                                 setCustomers((prev) =>

@@ -46,7 +46,7 @@ export function formatSingleTimeTo12Hour(
   }
 
   const minsFromMidnight = parseTimeToMinutes(raw);
-  const normalized = Math.max(0, Math.min(1439, minsFromMidnight));
+  const normalized = minsFromMidnight === 1440 ? 0 : Math.max(0, Math.min(1439, minsFromMidnight));
   const hours24 = Math.floor(normalized / 60);
   const mins = normalized % 60;
   const minsStr = mins.toString().padStart(2, '0');

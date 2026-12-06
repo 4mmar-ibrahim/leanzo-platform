@@ -443,6 +443,7 @@ export interface CustomerAnalyticsSummary {
 }
 
 export interface CustomerProfile extends User {
+  createdVia?: 'admin' | null;
   status: 'active' | 'inactive' | 'suspended' | 'deleted' | 'disabled';
   isDeleted?: boolean;
   deletedAt?: string;

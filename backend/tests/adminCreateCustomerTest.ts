@@ -132,6 +132,7 @@ async function runModification01Tests() {
           name: item.name,
           phone: item.phone,
           source: item.source,
+          createdVia: 'website',
         },
       });
 
@@ -140,7 +141,8 @@ async function runModification01Tests() {
         res.status === 201 &&
           res.body?.success === true &&
           customer?.phone === item.phone &&
-          customer?.source === item.source,
+          customer?.source === item.source &&
+          customer?.createdVia === 'admin' && customer?.password === undefined,
         `Create customer with source "${item.source}" succeeds (HTTP 201)`,
         res.body
       );
@@ -150,7 +152,7 @@ async function runModification01Tests() {
         where: { phone: item.phone },
       });
       assert(
-        dbUser !== null && dbUser.source === item.source,
+        dbUser !== null && dbUser.source === item.source && dbUser.createdVia === 'admin',
         `PostgreSQL stores stable source value "${item.source}" for ${item.phone}`
       );
     }

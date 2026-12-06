@@ -455,14 +455,19 @@ export const useOrderStore = create<OrderState>()(
       },
 
       deleteOrder: async (orderId) => {
-        try {
-          await cleanzoApi.admin.deleteOrder(orderId);
-        } catch (e) {
-          console.warn('Backend order delete error:', e);
-        }
+        const date = get().orders.find(order => order.id === orderId)?.date;
+        await cleanzoApi.admin.deleteOrder(orderId);
         set((state) => ({
           orders: state.orders.filter((o) => o.id !== orderId),
         }));
+        if (typeof window !== 'undefined') {
+          if ('BroadcastChannel' in window) {
+            const channel = new BroadcastChannel('cleanzo_availability');
+            channel.postMessage({ type: 'BOOKING_CHANGED', date, orderId });
+            channel.close();
+          }
+          window.dispatchEvent(new CustomEvent('cleanzo:booking-changed', { detail: { date, orderId } }));
+        }
       },
 
       updateOrderNotes: (orderId, notes) => {

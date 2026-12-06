@@ -1,5 +1,6 @@
 'use client';
 
+import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -305,7 +306,7 @@ export default function AdminCustomerDetailPage() {
   const handleDeleteCustomer = async () => {
     if (
       !window.confirm(
-        `تحذير نهائي: هل أنت متأكد من حذف حساب العميل (${customer?.name || ''}) نهائياً من قاعدة البيانات؟\n\n- سيتم مسح بيانات الدخول ورقم الهاتف والبريد بالكامل.\n- سيتم تحرير رقم الهاتف ليتمكن العميل من التسجيل لاحقاً كحساب جديد تماماً دون أي أثر للحساب القديم.\n- هذا الإجراء نهائي ولا يمكن التراجع عنه.`
+        `تحذير نهائي: هل أنت متأكد من حذف حساب العميل (${customer?.name || ''}) نهائياً من قاعدة البيانات؟\n\n- سيتم مسح بيانات الدخول ورقم الهاتف والبريد بالكامل.\n- سيتم تحرير رقم الهاتف ليتمكن العميل من التسجيل لاحقاً. يظل سجل الطلبات السابق محفوظاً.\n- هذا الإجراء نهائي ولا يمكن التراجع عنه.`
       )
     ) {
       return;
@@ -740,8 +741,9 @@ export default function AdminCustomerDetailPage() {
             </div>
 
             <div className="space-y-1">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-black text-slate-900 dark:text-white">{customer.name}</h2>
+                <AdminCreatedBadge createdVia={customer.createdVia} kind="customer" />
                 {customer.discount > 0 && (
                   <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-500/20">
                     خصم VIP {customer.discount}%

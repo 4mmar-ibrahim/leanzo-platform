@@ -1,3 +1,4 @@
+import { queueBookingPush } from '../services/bookingPushService.js';
 import { Prisma } from '@prisma/client';
 import { createHash, randomUUID } from 'node:crypto';
 import { generateBookingAccessToken, verifyBookingAccessToken } from '../utils/jwt.js';
@@ -1006,6 +1007,8 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
         console.error('Non-critical: Address auto-save encountered an error:', saveAddrErr);
       }
     }
+
+    await queueBookingPush(`order:created:admin:${newBooking.id}`, `/admin/orders/${encodeURIComponent(newBooking.id)}`);
 
     // Automatic Notification Dispatches
     try {
@@ -2103,33 +2106,60 @@ export async function deleteBookingAdmin(req: AuthenticatedAdminRequest, res: Re
       }
     }
 
-    const booking = await Booking.findOne({ $or: [{ id }, { _id: id }] });
+    const orderId = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const booking = await prisma.booking.findUnique({ where: { id: String(id) } });
+      if (!booking) return null;
 
-    if (!booking) {
-      sendError(res, 'الطلب غير موجود', 404);
+      const couponUses = await prisma.couponUsage.findMany({ where: { orderId: booking.id } });
+      const offerUse = await prisma.offerUsage.findUnique({ where: { orderId: booking.id } });
+      for (const use of couponUses) {
+        await prisma.couponUsage.delete({ where: { id: use.id } });
+        await prisma.coupon.updateMany({
+          where: { id: use.couponId, currentUsageCount: { gt: 0 } },
+          data: { currentUsageCount: { decrement: 1 } },
+        });
+      }
+      if (offerUse) {
+        await prisma.offerUsage.delete({ where: { orderId: booking.id } });
+        await prisma.offer.updateMany({
+          where: { id: offerUse.offerId, usageCount: { gt: 0 } },
+          data: { usageCount: { decrement: 1 } },
+        });
+      }
+
+      await prisma.booking.delete({ where: { id: booking.id } });
+      if (booking.customerId) {
+        const customer = await prisma.user.findUnique({ where: { id: booking.customerId } });
+        if (customer) {
+          await prisma.user.update({
+            where: { id: customer.id },
+            data: {
+              ordersCount: Math.max(0, customer.ordersCount - 1),
+              ...(booking.status === 'completed' ? {
+                totalSpent: Math.max(0, customer.totalSpent - booking.finalPrice),
+              } : {}),
+            },
+          });
+        }
+      }
+
+      await AuditLog.create({
+        adminId: req.admin?._id?.toString() || 'admin',
+        adminName: req.admin?.name || 'Admin',
+        adminRole: req.admin?.role || 'owner',
+        action: 'delete_order',
+        module: 'orders',
+        target: booking.id,
+        details: `تم حذف الطلب رقم (${booking.id}) نهائياً من سجلات النظام`,
+        status: 'critical',
+      });
+      return booking.id;
+    });
+
+    if (!orderId) {
+      sendError(res, 'الطلب غير موجود', 404, 'BOOKING_NOT_FOUND');
       return;
     }
-
-    const orderId = booking.id;
-    await Booking.deleteOne({ _id: booking._id });
-
-    // Decrement customer orders count if applicable
-    if (booking.customerId) {
-      await User.findByIdAndUpdate(booking.customerId, {
-        $inc: { ordersCount: -1 },
-      });
-    }
-
-    await AuditLog.create({
-      adminId: req.admin?._id?.toString() || 'admin',
-      adminName: req.admin?.name || 'Admin',
-      adminRole: req.admin?.role || 'owner',
-      action: 'delete_order',
-      module: 'orders',
-      target: orderId,
-      details: `تم حذف الطلب رقم (${orderId}) نهائياً من سجلات النظام`,
-      status: 'critical',
-    });
 
     sendSuccess(res, { id: orderId, deleted: true }, 'تم حذف الطلب بنجاح');
   } catch (err: any) {

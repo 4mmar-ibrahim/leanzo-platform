@@ -22,6 +22,7 @@ model User {
   deletedBy      String?
   deletionReason String?
   source         String    @default("website")
+  createdVia     String?
   addresses      Json      @default("[]") // Array of IAddress
   notes          Json      @default("[]") // Array of notes
   tags           String[]  @default([])
@@ -63,6 +64,8 @@ model AdminUser {
   lastLogin                   DateTime?
   createdAt                   DateTime  @default(now())
   updatedAt                   DateTime  @updatedAt
+
+  pushDevices                 AdminPushDevice[]
 
   @@index([username])
   @@index([role])
@@ -914,4 +917,32 @@ model SubscriptionCashback {
   @@index([customerId])
   @@index([customerPhone])
   @@map("subscription_cashbacks")
+}
+
+model AdminPushDevice {
+  endpoint  String              @id
+  adminId   String
+  p256dh    String
+  auth      String
+  createdAt DateTime            @default(now())
+  admin     AdminUser           @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  pending   AdminPushDelivery[]
+
+  @@index([adminId])
+  @@map("admin_push_devices")
+}
+
+model AdminPushDelivery {
+  endpoint  String
+  eventId   String
+  path      String
+  attempts  Int             @default(0)
+  dueAt     DateTime        @default(now())
+  sentAt    DateTime?
+  createdAt DateTime        @default(now())
+  device    AdminPushDevice @relation(fields: [endpoint], references: [endpoint], onDelete: Cascade)
+
+  @@id([endpoint, eventId])
+  @@index([dueAt])
+  @@map("admin_push_deliveries")
 }

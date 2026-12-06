@@ -32,7 +32,7 @@ export function TimeRangeDisplay({
   start,
   end,
   locale = 'ar',
-  format12 = false,
+  format12 = true,
   className,
   separatorClassName,
 }: TimeRangeDisplayProps) {
@@ -79,8 +79,8 @@ export function TimeRangeDisplay({
       : endPart
     : null;
 
-  const rawDisplayString = endPart ? `${startPart} – ${endPart}` : startPart;
-  const ariaLabel = getTimeRangeAriaLabel(rawDisplayString, locale);
+  const displayString = endFormatted ? `${startFormatted} – ${endFormatted}` : startFormatted;
+  const ariaLabel = getTimeRangeAriaLabel(displayString, locale);
 
   return (
     <bdi

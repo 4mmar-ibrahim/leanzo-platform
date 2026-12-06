@@ -1,5 +1,7 @@
 'use client';
 
+import { TimePicker12 } from '@/components/common/TimePicker12';
+
 import React, { useState, useEffect, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -611,12 +613,8 @@ export default function AdminSubscriptionDetailPage({ params }: { params: Promis
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-foreground/70">الوقت الجديد</label>
-                <input
-                  type="time"
-                  value={rescheduleTime}
-                  onChange={(e) => setRescheduleTime(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-background border border-border text-xs font-mono"
-                />
+                <TimePicker12 label="الوقت الجديد" value={rescheduleTime} onChange={setRescheduleTime}
+                  className="rounded-xl border border-border bg-background text-xs" />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">

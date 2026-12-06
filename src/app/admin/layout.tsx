@@ -3,12 +3,13 @@
 import React, { useState, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { AdminSidebar } from '@/components/admin/AdminSidebar';
+import { AdminBookingPushButton } from '@/components/admin/AdminBookingPushButton';
 import { AdminTopbar } from '@/components/admin/AdminTopbar';
 import { AdminSearchModal } from '@/components/admin/AdminSearchModal';
 import { QuickActionModal } from '@/components/admin/QuickActionModal';
 import { useAdminStore } from '@/store/useAdminStore';
 import { useAdminThemeStore } from '@/store/useAdminThemeStore';
-import { canAccessRoute, getFirstAllowedRoute } from '@/lib/permissions';
+import { canAccessRoute, getFirstAllowedRoute, hasPermission } from '@/lib/permissions';
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -129,6 +130,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+          {(pathname === '/admin' || pathname === '/admin/orders') &&
+            currentAdmin?.userType !== 'technician' && currentAdmin?.role !== 'technician' &&
+            hasPermission(currentAdmin, 'orders.view') && <AdminBookingPushButton />}
           {children}
         </main>
       </div>

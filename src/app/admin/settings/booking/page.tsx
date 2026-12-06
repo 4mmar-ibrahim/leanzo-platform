@@ -1,5 +1,7 @@
 'use client';
 
+import { TimePicker12 } from '@/components/common/TimePicker12';
+
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Save, Calendar, Clock, Plus, Trash2, Loader2, CheckCircle2 } from 'lucide-react';
@@ -85,26 +87,16 @@ export default function AdminBookingSettingsPage() {
     );
   };
 
-  const normalizeTimeString = (val: string): string => {
-    if (!val) return '09:00';
-    const clean = val.trim();
-    if (/^\d{1,2}$/.test(clean)) {
-      const h = parseInt(clean, 10);
-      return `${h.toString().padStart(2, '0')}:00`;
-    }
-    if (/^\d{1,2}:\d{1,2}$/.test(clean)) {
-      const [h, m] = clean.split(':');
-      return `${parseInt(h, 10).toString().padStart(2, '0')}:${parseInt(m, 10).toString().padStart(2, '0')}`;
-    }
-    return clean;
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const normStart = normalizeTimeString(workingHoursStart);
-    const normEnd = normalizeTimeString(workingHoursEnd);
+    const normStart = workingHoursStart;
+    const normEnd = workingHoursEnd;
     const { enabled: enableBreak, start: breakStart, end: breakEnd } = workBreak;
     const timePattern = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+    if (!timePattern.test(normStart) || !(timePattern.test(normEnd) || normEnd === '24:00') || normStart >= normEnd) {
+      toast.error('حدد بداية ونهاية ساعات العمل بالترتيب');
+      return;
+    }
     if (enableBreak && (
       !timePattern.test(breakStart) || !timePattern.test(breakEnd) ||
       breakStart >= breakEnd || breakStart < normStart || breakEnd > normEnd
@@ -258,30 +250,16 @@ export default function AdminBookingSettingsPage() {
         <div className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-4 shadow-xs">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">ساعات العمل</h3>
 
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
             <div>
-              <label className="block font-semibold mb-1">بداية العمل اليومي</label>
-              <input
-                type="text"
-                required
-                value={workingHoursStart}
-                onChange={(e) => setWorkingHoursStart(e.target.value)}
-                onBlur={() => setWorkingHoursStart(normalizeTimeString(workingHoursStart))}
-                placeholder="09:00"
-                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
-              />
+              <div className="mb-1 font-semibold">بداية العمل اليومي</div>
+              <TimePicker12 label="بداية العمل اليومي" value={workingHoursStart} onChange={setWorkingHoursStart} required disabled={saving}
+                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
             </div>
             <div>
-              <label className="block font-semibold mb-1">نهاية العمل اليومي</label>
-              <input
-                type="text"
-                required
-                value={workingHoursEnd}
-                onChange={(e) => setWorkingHoursEnd(e.target.value)}
-                onBlur={() => setWorkingHoursEnd(normalizeTimeString(workingHoursEnd))}
-                placeholder="22:00"
-                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
-              />
+              <div className="mb-1 font-semibold">نهاية العمل اليومي</div>
+              <TimePicker12 label="نهاية العمل اليومي" value={workingHoursEnd} onChange={setWorkingHoursEnd} midnightAtEnd required disabled={saving}
+                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
             </div>
           </div>
 
@@ -306,34 +284,16 @@ export default function AdminBookingSettingsPage() {
             </div>
 
             {workBreak.enabled && (
-              <div className="grid grid-cols-2 gap-3 text-xs mt-3 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200/60 dark:border-slate-700/60 animate-in fade-in-50 duration-200">
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 mt-3 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200/60 dark:border-slate-700/60 animate-in fade-in-50 duration-200">
                 <div>
-                  <label htmlFor="work-break-start" className="block font-semibold mb-1">بداية الاستراحة</label>
-                  <input
-                    id="work-break-start"
-                    type="time"
-                    value={workBreak.start}
-                    onChange={(e) => setBreakDraft({ ...workBreak, start: e.target.value })}
-                    dir="ltr"
-                    step={60}
-                    required
-                    disabled={saving}
-                    className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
-                  />
+                  <div className="mb-1 font-semibold">بداية الاستراحة</div>
+                  <TimePicker12 label="بداية الاستراحة" value={workBreak.start} onChange={value => setBreakDraft({ ...workBreak, start: value })} required disabled={saving}
+                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
                 </div>
                 <div>
-                  <label htmlFor="work-break-end" className="block font-semibold mb-1">نهاية الاستراحة</label>
-                  <input
-                    id="work-break-end"
-                    type="time"
-                    value={workBreak.end}
-                    onChange={(e) => setBreakDraft({ ...workBreak, end: e.target.value })}
-                    dir="ltr"
-                    step={60}
-                    required
-                    disabled={saving}
-                    className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono"
-                  />
+                  <div className="mb-1 font-semibold">نهاية الاستراحة</div>
+                  <TimePicker12 label="نهاية الاستراحة" value={workBreak.end} onChange={value => setBreakDraft({ ...workBreak, end: value })} required disabled={saving}
+                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
                 </div>
               </div>
             )}

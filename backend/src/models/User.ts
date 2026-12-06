@@ -25,6 +25,7 @@ export interface IUser extends RepositoryRecord {
   deletedAt?: Date;
   deletedBy?: string;
   deletionReason?: string;
+  createdVia?: 'admin' | null;
   source: 'website' | 'whatsapp' | 'facebook' | 'instagram' | 'telegram' | 'tiktok' | 'social_media' | 'other';
   notes: Array<{ id: string; text: string; date: string; author: string }>;
   tags: string[];

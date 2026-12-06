@@ -1,3 +1,4 @@
+import { startBookingPushWorker } from './services/bookingPushService.js';
 
 
 import { app } from './app.js';
@@ -14,6 +15,7 @@ async function startServer() {
 
     // 2. Start Subscription Notification & Auto-Renewal Scheduler
     startSubscriptionScheduler(5 * 60 * 1000);
+    const stopBookingPushWorker = startBookingPushWorker();
 
     // 3. Start HTTP Server
     const server = app.listen(ENV.PORT, () => {
@@ -29,6 +31,7 @@ async function startServer() {
     const shutdown = async (signal: string) => {
       console.log(`\n[Server] Received ${signal}. Shutting down gracefully...`);
       stopSubscriptionScheduler();
+      stopBookingPushWorker();
       server.close(async () => {
         await disconnectDB();
         console.log('[Server] Cleanup complete. Process exiting.');

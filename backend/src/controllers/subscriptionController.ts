@@ -1,3 +1,4 @@
+import { queueBookingPush } from '../services/bookingPushService.js';
 import { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
 import prisma from '../config/prisma.js';
@@ -175,6 +176,7 @@ export async function createCustomerSubscription(req: AuthenticatedRequest, res:
       notes,
     });
 
+    await queueBookingPush(`subscription:created:admin:${subscription.id}`, `/admin/subscriptions/${encodeURIComponent(subscription.id)}`);
     sendSuccess(res, subscription, 'تم تأكيد اشتراكك بنجاح وحجز جميع المواعيد المطلوبة', 201);
   } catch (err: any) {
     sendError(res, err.message, err.statusCode || 500, err.code || 'SUBSCRIPTION_CREATION_FAILED');

@@ -1,5 +1,8 @@
 'use client';
 
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { formatTimeTo12Hour } from '@/lib/timeUtils';
+
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
@@ -160,7 +163,7 @@ export default function AdminReportsPage() {
           o.customerPhone || '-',
           o.serviceTitle || '-',
           o.category === 'car' ? '🚗 سيارات' : '🏠 منازل',
-          `${o.date || ''} ${o.time || ''}`,
+          `${o.date || ''} ${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''}`,
           o.governorate || '-',
           `${o.finalPrice ?? o.price ?? 0} ج.م`,
           statusMap[o.status] || o.status,
@@ -322,7 +325,7 @@ export default function AdminReportsPage() {
     if (activeTab === 'orders' && reportData?.ordersList) {
       csvContent += 'رقم الطلب,اسم العميل,الهاتف,الخدمة,القطاع,التاريخ,الوقت,القيمة الصافية,المحافظة,الحالة\n';
       reportData.ordersList.forEach((o: any) => {
-        csvContent += `"${o.id}","${o.customerName}","${o.customerPhone}","${o.serviceTitle}","${o.category === 'car' ? 'سيارات' : 'منازل'}","${o.date}","${o.time || ''}","${o.finalPrice}","${o.governorate}","${o.status}"\n`;
+        csvContent += `"${o.id}","${o.customerName}","${o.customerPhone}","${o.serviceTitle}","${o.category === 'car' ? 'سيارات' : 'منازل'}","${o.date}","${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''}","${o.finalPrice}","${o.governorate}","${o.status}"\n`;
       });
     } else if (activeTab === 'customers' && reportData?.customersList) {
       csvContent += 'اسم العميل,الهاتف,البريد الإلكتروني,المحافظة,المدينة,عدد الطلبات,إجمالي الإنفاق,الحالة\n';
@@ -1008,7 +1011,7 @@ export default function AdminReportsPage() {
                           <td className="py-3 px-3 font-bold font-mono">#{o.id}</td>
                           <td className="py-3 px-3 font-semibold">{o.customerName}</td>
                           <td className="py-3 px-3">{o.serviceTitle}</td>
-                          <td className="py-3 px-3 font-mono text-slate-500">{o.date} {o.time || ''}</td>
+                          <td className="py-3 px-3 font-mono text-slate-500">{o.date} <TimeRangeDisplay time={o.time} /></td>
                           <td className="py-3 px-3">{o.governorate}</td>
                           <td className="py-3 px-3 font-bold text-sky-600 dark:text-sky-400">{o.finalPrice} ج.م</td>
                           <td className="py-3 px-3">
@@ -1261,7 +1264,7 @@ export default function AdminReportsPage() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(reportData?.busySlots || []).slice(0, 8).map((slot: any, idx: number) => (
                         <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700 flex items-center justify-between">
-                          <span className="text-xs font-mono font-bold">{slot.slot}</span>
+                          <span className="text-xs font-mono font-bold"><TimeRangeDisplay time={slot.slot} /></span>
                           <span className="text-xs font-black text-sky-600">{slot.count} حجز</span>
                         </div>
                       ))}

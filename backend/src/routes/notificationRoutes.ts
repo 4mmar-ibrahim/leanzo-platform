@@ -14,7 +14,10 @@ import {
 import { authenticateCustomer } from '../middleware/authMiddleware.js';
 import { authenticateAdmin, authorize, requireOwner } from '../middleware/adminAuthMiddleware.js';
 
+import { adminPushRouter } from './adminPushRoutes.js';
+
 const router = Router();
+router.use('/admin/push', adminPushRouter);
 
 // Customer notifications
 router.get('/customer', authenticateCustomer, getCustomerNotifications);

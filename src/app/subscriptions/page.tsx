@@ -1,5 +1,7 @@
 'use client';
 
+import { formatTimeTo12Hour } from '@/lib/timeUtils';
+
 import React, { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -918,7 +920,7 @@ export default function SubscriptionsPage() {
                     </h3>
                     <p className="text-xs text-slate-500">
                       {visitSchedules[activeVisitIndex]?.time
-                        ? `${isAr ? 'الموعد المحدد:' : 'Selected:'} ${visitSchedules[activeVisitIndex].date} (${visitSchedules[activeVisitIndex].time})`
+                        ? `${isAr ? 'الموعد المحدد:' : 'Selected:'} ${visitSchedules[activeVisitIndex].date} (${formatTimeTo12Hour(visitSchedules[activeVisitIndex].time, { locale })})`
                         : isAr
                         ? 'اختر التاريخ ثم حدد الفترة الزمنية المتاحة'
                         : 'Choose date then pick an available slot'}

@@ -1,5 +1,7 @@
 'use client';
 
+import { formatTimeTo12Hour } from '@/lib/timeUtils';
+
 import React, { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -39,7 +41,7 @@ import { Order, OrderStatus } from '@/types';
 import { generateOfficialInvoiceHtml, printHtmlDocument } from '@/lib/printUtils';
 import { findConflictingOrder, formatReservationSchedule } from '@/lib/bookingEngine';
 import { Button } from '@/components/ui/Button';
-import { AdminBookingBadge } from '@/components/admin/orders/AdminBookingBadge';
+import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import { EditBookingServices } from '@/components/orders/EditBookingServices';
 import { RescheduleModal } from '@/components/orders/RescheduleModal';
 import { cn } from '@/lib/utils';
@@ -293,7 +295,7 @@ export default function AdminOrderDetailPage() {
     // Overlap prevention check across all categories
     const conflict = findConflictingOrder(order, tech.id, allOrdersForConflict, subscriptionVisits);
     if (conflict) {
-      const conflictTime = conflict.time || `${conflict.scheduledStart} – ${conflict.scheduledEnd}`;
+      const conflictTime = formatTimeTo12Hour(conflict.time || `${conflict.scheduledStart} – ${conflict.scheduledEnd}`, { locale: 'ar' });
       toast.error(
         `تعذر إسناد الطلب للفني (${tech.name}): الفني مرتبط بالفعل بحجز آخر متعارض في نفس التاريخ (${order.date}) في الفترة من ${conflictTime} (${conflict.type === 'visit' ? 'زيارة اشتراك' : 'طلب'} #${conflict.id}). يرجى اختيار فني آخر غير متعارض.`
       );
@@ -450,7 +452,7 @@ export default function AdminOrderDetailPage() {
                 : order.status}
             </span>
           </div>
-          <AdminBookingBadge createdVia={order.metadata?.createdVia} />
+          <AdminCreatedBadge createdVia={order.metadata?.createdVia} />
           {order.metadata?.editedByAdminAt && (
             <span className="mt-1 inline-flex rounded-full bg-sky-500/10 px-2 py-1 text-xs font-bold text-sky-700 dark:text-sky-300">معدل بواسطة الإدارة</span>
           )}

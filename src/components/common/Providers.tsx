@@ -249,6 +249,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.getRegistrations().then((registrations) => {
           for (const registration of registrations) {
+            const workers = [registration.active, registration.waiting, registration.installing];
+            if (workers.some(worker => worker && new URL(worker.scriptURL).pathname === '/booking-push-sw.js')) continue;
             registration.unregister().catch(() => {});
           }
         }).catch(() => {});

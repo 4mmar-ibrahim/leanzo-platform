@@ -1674,7 +1674,7 @@ export function QuickBookingBottomSheet({
                 <div className="flex justify-between text-slate-600 dark:text-slate-400">
                   <span>{isAr ? 'الموعد:' : 'Appointment:'}</span>
                   <span className="font-bold text-slate-900 dark:text-white">
-                    {selectedDate} — {selectedSlotObj ? (isAr ? selectedSlotObj.label : selectedSlotObj.labelEn) : selectedTime}
+                    {selectedDate} — {selectedSlotObj ? getSlotDisplayLabel(selectedSlotObj, isAr) : formatTimeTo12Hour(selectedTime, { locale: isAr ? 'ar' : 'en' })}
                   </span>
                 </div>
                 <div className="flex justify-between text-slate-600 dark:text-slate-400">

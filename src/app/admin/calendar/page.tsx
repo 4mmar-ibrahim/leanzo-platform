@@ -1,5 +1,7 @@
 'use client';
 
+import { formatTimeTo12Hour } from '@/lib/timeUtils';
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
@@ -27,7 +29,7 @@ import {
 import { apiGet } from '@/lib/api';
 import { timeStringToMinutes } from '@/lib/bookingEngine';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
-import { AdminBookingBadge } from '@/components/admin/orders/AdminBookingBadge';
+import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { useOrderStore } from '@/store/useOrderStore';
@@ -682,7 +684,7 @@ export default function AdminCalendarPage() {
                             'p-1.5 rounded-lg border text-[10px] font-medium truncate cursor-pointer transition-transform hover:scale-[1.02] shadow-2xs',
                             cfg.chip
                           )}
-                          title={`${sTitle} - ${o.customerName || ''} (${o.time || ''})`}
+                          title={`${sTitle} - ${o.customerName || ''} (${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''})`}
                         >
                           <TimeRangeDisplay className="font-bold" start={getAppointmentStart(o)} format12 /> - {sTitle}{'subscriptionId' in o && ' · اشتراك'}
                         </div>
@@ -871,7 +873,7 @@ export default function AdminCalendarPage() {
                       {sTitle}{'subscriptionId' in o && ' · اشتراك'}
                     </h3>
 
-                    {!('subscriptionId' in o) && <AdminBookingBadge createdVia={o.metadata?.createdVia} />}
+                    {!('subscriptionId' in o) && <AdminCreatedBadge createdVia={o.metadata?.createdVia} />}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300 md:gap-4 md:text-xs">
                       <span className="flex items-center gap-1">
                         <User className="w-3.5 h-3.5 text-slate-400" />

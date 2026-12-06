@@ -4,8 +4,8 @@ import crypto from 'crypto';
 import { User } from '../models/User.js';
 import { Booking, BookingStatus } from '../models/Booking.js';
 import { CustomerAddress } from '../models/CustomerAddress.js';
-import { CouponUsage } from '../models/CouponUsage.js';
-import { Notification } from '../models/Notification.js';
+import prisma from '../config/prisma.js';
+import { SCHEDULE_LOCK, withBookingLock } from '../services/availabilityService.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { sendSuccess, sendError } from '../utils/responseHandler.js';
 import { AuthenticatedAdminRequest } from '../middleware/adminAuthMiddleware.js';
@@ -338,6 +338,7 @@ export async function createCustomerAdmin(req: AuthenticatedAdminRequest, res: R
       tags: Array.isArray(tags) ? tags : [],
       discount: Number(discount) || 0,
       source: cleanSource,
+      createdVia: 'admin',
       addresses: [],
     });
 
@@ -394,7 +395,8 @@ export async function createCustomerAdmin(req: AuthenticatedAdminRequest, res: R
       console.warn('[ActivityLog] Direct audit log persist notice:', auditErr);
     }
 
-    sendSuccess(res, newCustomer, 'تم إنشاء حساب العميل بنجاح', 201);
+    const { password: _password, ...customer } = newCustomer.toObject();
+    sendSuccess(res, customer, 'تم إنشاء حساب العميل بنجاح', 201);
   } catch (err: any) {
     sendError(res, err.message || 'فشل إنشاء حساب العميل', 500);
   }
@@ -489,75 +491,69 @@ export async function updateCustomerStatusAdmin(req: Request, res: Response): Pr
 export async function deleteCustomerAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
     const { id } = req.params;
-    const customer = await User.findById(id);
-    if (!customer) {
+    const adminName = req.admin?.name || req.admin?.username || 'admin';
+    const isHard = req.query.hard === 'true';
+    const deletedCustomer = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const customer = await User.findById(id);
+      if (!customer) return null;
+
+      const customerId = String(customer._id || customer.id);
+      const activeStatuses: BookingStatus[] = ['pending', 'confirmed', 'assigned', 'on_the_way', 'in_progress'];
+      const activeBookings = await Booking.find({
+        $or: [{ customerId }, { customerId: null, customerPhone: customer.phone }],
+        status: { $in: activeStatuses },
+      });
+
+      for (const booking of activeBookings) {
+        await prisma.booking.updateMany({
+          where: { id: booking.id, status: { in: activeStatuses } },
+          data: {
+            status: 'cancelled',
+            metadata: {
+              ...(booking.metadata || {}),
+              cancelledDueToAccountDeletion: true,
+              accountDeletedAt: new Date().toISOString(),
+              accountDeletedBy: adminName,
+            },
+          },
+        });
+      }
+
+      if (isHard) {
+        await prisma.customerAddress.deleteMany({
+          where: { OR: [{ customerId }, { customerId: null, customerPhone: customer.phone }] },
+        });
+        await prisma.notification.deleteMany({ where: { userId: customerId } });
+        // Optional PostgreSQL relations preserve booking, subscription and coupon history.
+        await prisma.user.delete({ where: { id: customerId } });
+      } else {
+        customer.status = 'deleted';
+        customer.isDeleted = true;
+        customer.deletedAt = new Date();
+        customer.deletedBy = adminName;
+        customer.deletionReason = req.body?.reason || 'حذف الحساب من قِبل الإدارة';
+        await customer.save();
+      }
+
+      return { id: customerId, name: customer.name };
+    });
+
+    if (!deletedCustomer) {
       sendError(res, 'العميل غير موجود', 404, 'CUSTOMER_NOT_FOUND');
       return;
     }
 
-    const adminName = req.admin?.name || req.admin?.username || 'admin';
-    const customerIdStr = String(customer._id || customer.id);
-    const customerPhone = customer.phone;
-    const customerName = customer.name;
-
-    const isHard = req.query.hard === 'true';
-
-    // 1. Cancel active in-flight orders for this customer
-    const activeStatuses: BookingStatus[] = ['pending', 'confirmed', 'assigned', 'in_progress'];
-    const activeBookings = await Booking.find({
-      $or: [{ customerId: customerIdStr }, { customerPhone }],
-      status: { $in: activeStatuses },
-    });
-
-    for (const b of activeBookings) {
-      const existingMeta =
-        b.metadata && typeof b.metadata === 'object' && !Array.isArray(b.metadata) ? b.metadata : {};
-      await Booking.updateOne(
-        { _id: b._id },
-        {
-          $set: {
-            status: 'cancelled',
-            metadata: {
-              ...existingMeta,
-              cancelledDueToAccountDeletion: true,
-              accountDeletedAt: new Date(),
-              accountDeletedBy: adminName,
-            },
-          },
-        }
-      );
-    }
-
-    if (isHard) {
-      await Booking.updateMany({ customerId: customerIdStr }, { $set: { customerId: null } });
-      await CouponUsage.updateMany({ customerId: customerIdStr }, { $set: { customerId: null } });
-      await CustomerAddress.deleteMany({ userId: customerIdStr });
-      await Notification.deleteMany({ userId: customerIdStr });
-      await User.deleteOne({ id: customerIdStr });
-
-      (req as any).auditAction = 'delete_customer_hard';
-      sendSuccess(res, { deletedId: customerIdStr, deleted: true, status: 'deleted', isDeleted: true }, 'تم حذف الحساب نهائياً');
-      return;
-    }
-
-    // Default Soft Delete
-    customer.status = 'deleted';
-    customer.isDeleted = true;
-    customer.deletedAt = new Date();
-    customer.deletedBy = adminName;
-    customer.deletionReason = req.body?.reason || 'حذف الحساب من قِبل الإدارة';
-    await customer.save();
-
-    (req as any).auditAction = 'delete_customer_soft';
-    (req as any).auditTarget = customerName;
-    (req as any).auditStatus = 'warning';
-    (req as any).auditDetails = `قام المشرف (${adminName}) بحذف حساب العميل (${customerName}) ناعماً وحظر دخوله.`;
-
-    sendSuccess(
-      res,
-      customer,
-      'تم إيقاف وحذف حساب العميل بنجاح'
-    );
+    const customerName = deletedCustomer.name;
+    (req as any).auditAction = isHard ? 'delete_customer_hard' : 'delete_customer_soft';
+    (req as any).auditTarget = deletedCustomer.id;
+    (req as any).auditStatus = isHard ? 'critical' : 'warning';
+    (req as any).auditDetails = isHard ? 'تم حذف حساب العميل نهائياً من قاعدة البيانات' : 'تم إيقاف حساب العميل';
+    sendSuccess(res, {
+      deletedId: deletedCustomer.id,
+      deleted: true,
+      status: 'deleted',
+      isDeleted: true,
+    }, isHard ? 'تم حذف الحساب نهائياً' : `تم إيقاف حساب العميل ${customerName}`);
   } catch (err: any) {
     sendError(res, err.message, 500);
   }

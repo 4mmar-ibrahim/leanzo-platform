@@ -1,5 +1,7 @@
 'use client';
 
+import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+
 import { useSupportWhatsApp } from '@/lib/supportWhatsApp';
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
@@ -388,7 +390,7 @@ export default function AccountSubscriptionsPage() {
                               </div>
                               <div className="text-xs text-slate-500 font-medium flex items-center gap-1.5">
                                 <Clock className="w-3.5 h-3.5" />
-                                <span>{visit.time}</span>
+                                <TimeRangeDisplay time={visit.time} locale={locale} />
                               </div>
 
                               {visit.rescheduledFrom && (
@@ -499,7 +501,7 @@ export default function AccountSubscriptionsPage() {
                             : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-[#0866C6]'
                         }`}
                       >
-                        {slot.time}
+                        <TimeRangeDisplay time={slot.time} locale={locale} />
                       </button>
                     ))}
                   </div>

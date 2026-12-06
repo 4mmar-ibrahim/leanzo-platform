@@ -931,7 +931,7 @@ export const cleanzoApi = {
         body: JSON.stringify(data),
       }),
     deleteCustomer: (customerId: string) =>
-      apiRequest<{ deletedId: string; customerName: string; customerPhone: string; status?: string; isDeleted?: boolean }>(`/customers/${customerId}`, {
+      apiRequest<{ deletedId: string; deleted: boolean }>(`/customers/${encodeURIComponent(customerId)}?hard=true`, {
         method: 'DELETE',
         isAdmin: true,
       }),
