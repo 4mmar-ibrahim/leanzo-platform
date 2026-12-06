@@ -10,9 +10,14 @@ self.addEventListener('push', event => {
   }
   if (!alert || typeof alert.tag !== 'string') return;
   const path = /^\/admin\/(orders|subscriptions)\/[\w%-]+$/.test(alert.path) ? alert.path : '/admin/orders';
-  event.waitUntil(self.registration.showNotification('طلب جديد على كلينزو', {
-    body: 'افتح لوحة الإدارة لمراجعة الطلب.',
+  const isSubscription = path.startsWith('/admin/subscriptions/');
+  const title = isSubscription ? 'اشتراك جديد على كلينزو' : 'طلب حجز جديد على كلينزو';
+  event.waitUntil(self.registration.showNotification(title, {
+    body: isSubscription ? 'اضغط لفتح تفاصيل الاشتراك في لوحة الإدارة.' : 'اضغط لفتح تفاصيل الحجز في لوحة الإدارة.',
+    icon: '/icon.png',
+    silent: false,
     tag: alert.tag,
+    renotify: false,
     data: { path },
   }));
 });
