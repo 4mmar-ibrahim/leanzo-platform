@@ -253,13 +253,11 @@ export default function AdminBookingSettingsPage() {
           <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
             <div>
               <div className="mb-1 font-semibold">بداية العمل اليومي</div>
-              <TimePicker12 label="بداية العمل اليومي" value={workingHoursStart} onChange={setWorkingHoursStart} required disabled={saving}
-                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
+              <TimePicker12 label="بداية العمل اليومي" value={workingHoursStart} onChange={setWorkingHoursStart} required disabled={saving} />
             </div>
             <div>
               <div className="mb-1 font-semibold">نهاية العمل اليومي</div>
-              <TimePicker12 label="نهاية العمل اليومي" value={workingHoursEnd} onChange={setWorkingHoursEnd} midnightAtEnd required disabled={saving}
-                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
+              <TimePicker12 label="نهاية العمل اليومي" value={workingHoursEnd} onChange={setWorkingHoursEnd} midnightAtEnd required disabled={saving} />
             </div>
           </div>
 
@@ -287,13 +285,11 @@ export default function AdminBookingSettingsPage() {
               <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 mt-3 bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-200/60 dark:border-slate-700/60 animate-in fade-in-50 duration-200">
                 <div>
                   <div className="mb-1 font-semibold">بداية الاستراحة</div>
-                  <TimePicker12 label="بداية الاستراحة" value={workBreak.start} onChange={value => setBreakDraft({ ...workBreak, start: value })} required disabled={saving}
-                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
+                  <TimePicker12 label="بداية الاستراحة" value={workBreak.start} onChange={value => setBreakDraft({ ...workBreak, start: value })} required disabled={saving} />
                 </div>
                 <div>
                   <div className="mb-1 font-semibold">نهاية الاستراحة</div>
-                  <TimePicker12 label="نهاية الاستراحة" value={workBreak.end} onChange={value => setBreakDraft({ ...workBreak, end: value })} required disabled={saving}
-                  className="rounded-xl border border-slate-200 bg-white text-xs dark:border-slate-700 dark:bg-slate-800" />
+                  <TimePicker12 label="نهاية الاستراحة" value={workBreak.end} onChange={value => setBreakDraft({ ...workBreak, end: value })} required disabled={saving} />
                 </div>
               </div>
             )}

@@ -613,8 +613,7 @@ export default function AdminSubscriptionDetailPage({ params }: { params: Promis
               </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-foreground/70">الوقت الجديد</label>
-                <TimePicker12 label="الوقت الجديد" value={rescheduleTime} onChange={setRescheduleTime}
-                  className="rounded-xl border border-border bg-background text-xs" />
+                <TimePicker12 label="الوقت الجديد" value={rescheduleTime} onChange={setRescheduleTime} />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">

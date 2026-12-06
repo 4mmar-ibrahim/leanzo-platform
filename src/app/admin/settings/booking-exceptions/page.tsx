@@ -157,20 +157,26 @@ export default function BookingExceptionsPage() {
           </fieldset>
 
           {draft.mode !== 'closed' && (
-            <fieldset disabled={working} className="grid min-w-0 gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 sm:grid-cols-3 dark:border-slate-700 dark:bg-slate-800/40">
-              <label className={field}>{draft.mode === 'hours' ? 'بداية العمل' : 'بداية الحجب'}
-                <TimePicker12 label="بداية الاستثناء" className="rounded-xl border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-800" required value={draft.start ?? ''} onChange={value => change({ start: value })} />
-              </label>
-              <label className={field}>{draft.mode === 'hours' ? 'نهاية العمل' : 'نهاية الحجب'}
+            <fieldset disabled={working} className="grid min-w-0 gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3 sm:grid-cols-2 dark:border-slate-700 dark:bg-slate-800/40">
+              <div className={field}>
+                <span>{draft.mode === 'hours' ? 'بداية العمل' : 'بداية الحجب'}</span>
+                <TimePicker12 label="بداية الاستثناء" required value={draft.start ?? ''} onChange={value => change({ start: value })} />
+              </div>
+              <div className={field}>
+                <span>{draft.mode === 'hours' ? 'نهاية العمل' : 'نهاية الحجب'}</span>
                 {draft.end === '24:00'
-                  ? <span className={`${input} flex items-center`}>منتصف الليل</span>
-                  : <TimePicker12 label="نهاية الاستثناء" className="rounded-xl border border-slate-200 bg-slate-50 text-xs dark:border-slate-700 dark:bg-slate-800" required value={draft.end ?? ''} onChange={value => change({ end: value })} />}
-              </label>
-              <label className="flex min-h-11 items-center gap-2 text-xs font-semibold text-slate-700 sm:self-end dark:text-slate-300">
-                <input type="checkbox" className="size-4 accent-sky-600" checked={draft.end === '24:00'}
-                  onChange={event => change({ end: event.target.checked ? '24:00' : '' })} />
-                النهاية عند منتصف الليل
-              </label>
+                  ? <div className="flex min-h-28 items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 text-sky-800 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+                      <Clock className="size-4 shrink-0" aria-hidden="true" />
+                      <span>منتصف الليل</span>
+                      <TimeRangeDisplay start="24:00" />
+                    </div>
+                  : <TimePicker12 label="نهاية الاستثناء" required value={draft.end ?? ''} onChange={value => change({ end: value })} />}
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700/50">
+                  <input type="checkbox" className="size-4 accent-sky-600" checked={draft.end === '24:00'}
+                    onChange={event => change({ end: event.target.checked ? '24:00' : '' })} />
+                  النهاية عند منتصف الليل
+                </label>
+              </div>
             </fieldset>
           )}
 
