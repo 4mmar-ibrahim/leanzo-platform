@@ -1828,7 +1828,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
 export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
     const { id } = req.params;
-    const { technicianId } = req.body;
+    const { technicianId, expectedStatus } = req.body;
 
     const isTechUser = req.admin?.userType === 'technician' || req.admin?.role === 'technician';
     if (isTechUser) {
@@ -1892,12 +1892,13 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       // Re-fetch latest booking state inside lock
       const freshBooking = await Booking.findOne({ id });
       if (!freshBooking) {
-        sendError(res, 'الحجز غير موجود', 404);
-        return;
+        throw Object.assign(new Error('الحجز غير موجود'), { statusCode: 404 });
+      }
+      if (expectedStatus === 'confirmed' && freshBooking.status !== 'confirmed') {
+        throw Object.assign(new Error('حالة الطلب اتغيرت. حدّث القائمة وحاول تاني.'), { statusCode: 409, code: 'BOOKING_STATUS_CHANGED' });
       }
       if (freshBooking.status === 'completed' || freshBooking.status === 'cancelled') {
-        sendError(res, 'لا يمكن تعيين فني لطلب مكتمل أو ملغي', 422);
-        return;
+        throw Object.assign(new Error('لا يمكن تعيين فني لطلب مكتمل أو ملغي'), { statusCode: 422 });
       }
 
       // Authoritative Schedule overlap prevention check:
@@ -1919,43 +1920,27 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
         const conflictInterval = getBookingTimeInterval(conflict);
         if (isTimeIntervalOverlapping(currentInterval, conflictInterval)) {
           const conflictTime = conflict.time || `${conflict.scheduledStart} – ${conflict.scheduledEnd}`;
-          sendError(
-            res,
-            `تعذر إسناد الطلب: الفني (${tech.name}) مرتبط بالفعل بالطلب #${conflict.id} في نفس التوقيت (${conflictTime}). لا يمكن إسناد طلبين لنفس الفني في وقت متداخل.`,
-            409,
-            'TECHNICIAN_SCHEDULE_OVERLAP'
-          );
-          return;
+          throw Object.assign(new Error(`تعذر إسناد الطلب: الفني (${tech.name}) مرتبط بالفعل بالطلب #${conflict.id} في نفس التوقيت (${conflictTime}). لا يمكن إسناد طلبين لنفس الفني في وقت متداخل.`), { statusCode: 409, code: 'TECHNICIAN_SCHEDULE_OVERLAP' });
         }
       }
 
       // 2. Check other active subscription visits assigned to this technician on the same date
-      try {
-        const { SubscriptionVisit } = await import('../models/SubscriptionVisit.js');
-        const conflictingVisits = await SubscriptionVisit.find({
-          date: cleanDate,
-          status: { $nin: ['cancelled', 'CANCELLED'] },
-          $or: [
-            { assignedTechnicianId: tech.id },
-            { 'technician.id': tech.id },
-          ],
-        });
+      const { SubscriptionVisit } = await import('../models/SubscriptionVisit.js');
+      const conflictingVisits = await SubscriptionVisit.find({
+        date: cleanDate,
+        status: { $nin: ['cancelled', 'CANCELLED'] },
+        $or: [
+          { assignedTechnicianId: tech.id },
+          { 'technician.id': tech.id },
+        ],
+      });
 
-        for (const visit of conflictingVisits) {
-          const visitInterval = getBookingTimeInterval(visit);
-          if (isTimeIntervalOverlapping(currentInterval, visitInterval)) {
-            const visitTime = visit.time || `${visit.scheduledStart} – ${visit.scheduledEnd}`;
-            sendError(
-              res,
-              `تعذر إسناد الطلب: الفني (${tech.name}) مرتبط بالفعل بزيارة اشتراك #${visit.id} في نفس التوقيت (${visitTime}). لا يمكن إسناد مهمتين لنفس الفني في وقت متداخل.`,
-              409,
-              'TECHNICIAN_SCHEDULE_OVERLAP'
-            );
-            return;
-          }
+      for (const visit of conflictingVisits) {
+        const visitInterval = getBookingTimeInterval(visit);
+        if (isTimeIntervalOverlapping(currentInterval, visitInterval)) {
+          const visitTime = visit.time || `${visit.scheduledStart} – ${visit.scheduledEnd}`;
+          throw Object.assign(new Error(`تعذر إسناد الطلب: الفني (${tech.name}) مرتبط بالفعل بزيارة اشتراك #${visit.id} في نفس التوقيت (${visitTime}). لا يمكن إسناد مهمتين لنفس الفني في وقت متداخل.`), { statusCode: 409, code: 'TECHNICIAN_SCHEDULE_OVERLAP' });
         }
-      } catch (visitErr) {
-        // Fallback or ignore if SubscriptionVisit model is unavailable
       }
 
       const prevStatus = freshBooking.status;
@@ -2043,7 +2028,11 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
     });
     if (assignedBooking) sendSuccess(res, assignedBooking, `تم تعيين الفني (${tech.name}) للحجز بنجاح`);
   } catch (err: any) {
-    sendError(res, err.code === 'P2025' ? 'تم تغيير الحجز بالفعل. حدّث الصفحة وحاول مرة أخرى.' : err.message, err.code === 'P2025' ? 409 : 500, err.code === 'P2025' ? 'BOOKING_CHANGED' : undefined);
+    if (err.code === 'P2025') {
+      sendError(res, 'تم تغيير الحجز بالفعل. حدّث الصفحة وحاول مرة أخرى.', 409, 'BOOKING_CHANGED');
+    } else {
+      sendError(res, err.message, err.statusCode || 500, err.statusCode ? err.code : undefined);
+    }
   }
 }
 

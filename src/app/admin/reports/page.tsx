@@ -794,7 +794,7 @@ export default function AdminReportsPage() {
                 {/* 2. Subscription Revenue */}
                 <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
                   <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                    <span>إيرادات الاشتراكات</span>
+                    <span>قيمة الاشتراكات غير الملغاة</span>
                     <Banknote className="w-3.5 h-3.5 text-emerald-500" />
                   </div>
                   <span className="text-xl font-black text-emerald-600 dark:text-emerald-400">

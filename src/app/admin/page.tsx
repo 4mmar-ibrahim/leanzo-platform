@@ -154,9 +154,9 @@ export default function AdminDashboardPage() {
       color: 'text-[#F0444C] bg-red-50 dark:bg-red-950/60',
     },
     {
-      title: 'الإيرادات المحققة',
+      title: 'إيرادات الطلبات العادية',
       value: isLoadingKPIs ? '...' : `${totalRevenue.toLocaleString()} ج.م`,
-      change: totalRevenue > 0 ? 'إيراد معترف به (المكتملة)' : '0.0 ج.م',
+      change: totalRevenue > 0 ? 'من الطلبات المكتملة' : '0.0 ج.م',
       positive: true,
       icon: Banknote,
       color: 'text-[#07345C] dark:text-sky-400 bg-slate-100 dark:bg-slate-800',

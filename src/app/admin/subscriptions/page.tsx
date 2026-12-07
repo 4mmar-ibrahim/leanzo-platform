@@ -382,12 +382,10 @@ export default function AdminSubscriptionsPage() {
                           <span>{sub.id}</span>
                           <ArrowUpRight className="w-3 h-3 opacity-60" />
                         </Link>
-                        {sub.status !== 'cancelled' && (
-                          <DeleteSubscriptionButton id={sub.id} onDeleted={() => {
-                            void fetchSubscriptions(1);
-                            void fetchAnalytics();
-                          }} />
-                        )}
+                        <DeleteSubscriptionButton id={sub.id} cancelled={sub.status === 'cancelled'} onDeleted={() => {
+                          void fetchSubscriptions(1);
+                          void fetchAnalytics();
+                        }} />
                         {sub.renewalCycle > 1 && (
                           <span className="text-[10px] text-purple-600 dark:text-purple-400 font-bold block">
                             دورة تجديد #{sub.renewalCycle}

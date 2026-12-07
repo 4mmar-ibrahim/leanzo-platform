@@ -24,6 +24,7 @@ import {
   updateVisitStatusAdmin,
   rescheduleVisitAdmin,
   cancelVisitAdmin,
+  deleteCancelledVisitAdmin,
   getAllRenewalsAdmin,
   getSubscriptionSettingsHandler,
   updateSubscriptionSettingsHandler,
@@ -32,6 +33,8 @@ import {
 } from '../controllers/subscriptionController.js';
 import { authenticateCustomer } from '../middleware/authMiddleware.js';
 import { authenticateAdmin, authorize } from '../middleware/adminAuthMiddleware.js';
+
+import { recordAuditLog } from '../middleware/auditMiddleware.js';
 
 const router = Router();
 
@@ -101,7 +104,10 @@ router.post('/admin/visits/:visitId/cancel', authenticateAdmin, authorize('subsc
 router.post('/visits/:visitId/cancel', authenticateAdmin, authorize('subscriptions', 'edit'), cancelVisitAdmin);
 
 // Admin Subscription Detail & Status
-router.delete('/admin/:id', authenticateAdmin, authorize('subscriptions', 'delete'), deleteCustomerSubscriptionAdmin);
+router.delete('/admin/visits/:id', authenticateAdmin, authorize('subscriptions', 'delete'),
+  recordAuditLog('delete_cancelled_subscription_visit', 'subscriptions', { entityType: 'subscriptionVisit' }), deleteCancelledVisitAdmin);
+router.delete('/admin/:id', authenticateAdmin, authorize('subscriptions', 'delete'),
+  recordAuditLog('delete_or_cancel_subscription', 'subscriptions', { entityType: 'subscription' }), deleteCustomerSubscriptionAdmin);
 router.get('/admin/:id', authenticateAdmin, authorize('subscriptions', 'view'), getSubscriptionByIdAdmin);
 router.get('/:id', authenticateAdmin, authorize('subscriptions', 'view'), getSubscriptionByIdAdmin);
 

@@ -509,7 +509,7 @@ export default function AdminAnalyticsPage() {
               {/* Subscriptions Revenue Growth */}
               <div className="p-5 rounded-3xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-400 font-semibold">نمو إيرادات الاشتراكات</span>
+                  <span className="text-xs text-slate-400 font-semibold">نمو قيمة الاشتراكات غير الملغاة</span>
                   {growthBadge(subComparisons.revenue?.growthPercent)}
                 </div>
                 <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono">

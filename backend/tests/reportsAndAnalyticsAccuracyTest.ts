@@ -16,6 +16,7 @@ import { CouponUsage } from '../src/models/CouponUsage.js';
 import { AdminUser } from '../src/models/AdminUser.js';
 import { Role } from '../src/models/Role.js';
 import { parseDateFilter } from '../src/services/reportsService.js';
+import { getSubscriptionAnalytics } from '../src/services/subscriptionService.js';
 import { generateAdminToken } from '../src/utils/jwt.js';
 
 let server: http.Server;
@@ -695,9 +696,35 @@ async function run() {
         },
       },
     });
-    const [subReport, subAnalytics] = await Promise.all([
+    const cancelledSubscriptionId = `${subscriptionId}-cancelled`;
+    await prisma.subscription.create({
+      data: {
+        id: cancelledSubscriptionId, customerName: 'Test customer', customerPhone: '01000000001', planId, serviceId,
+        serviceSnapshot: {}, planSnapshot: {}, address: {}, totalVisits: 1, remainingVisits: 1,
+        price: 1750, status: 'cancelled', startDate: new Date(), endDate: new Date(),
+      },
+    });
+    const olderSubscriptionId = `${subscriptionId}-older`;
+    await prisma.subscription.create({
+      data: {
+        id: olderSubscriptionId, customerName: 'Test customer', customerPhone: '01000000001', planId, serviceId,
+        serviceSnapshot: {}, planSnapshot: {}, address: {}, totalVisits: 1, remainingVisits: 1,
+        price: 900, status: 'active', startDate: new Date(), endDate: new Date(),
+        createdAt: parseDateFilter({ period: 'yesterday' }).start,
+        visits: {
+          create: {
+            id: olderSubscriptionId, customerName: 'Test customer', customerPhone: '01000000001', serviceId,
+            visitIndex: 1, date: todayStr, time: '12:00 – 13:00', timeSlotStart: '12:00',
+            scheduledStart: '12:00', scheduledEnd: '13:00', serviceSnapshot: {}, address: {},
+          },
+        },
+      },
+    });
+    const [subReport, subAnalytics, bookingDashboard, bookingRevenue] = await Promise.all([
       api('/api/reports/subscriptions?period=today', { headers }),
       api('/api/analytics?period=today', { headers }),
+      api('/api/dashboard/kpis?period=today', { headers }),
+      api('/api/reports/revenue?period=today', { headers }),
     ]);
     assert(subReport.status === 200 && subAnalytics.status === 200, 'Subscription report and analytics endpoints respond');
     const subscriptionSummary = subReport.body.data.summary;
@@ -706,6 +733,16 @@ async function run() {
     assert(subscriptionSummary.completedVisits === 1 && subscriptionAnalytics.completedVisits === 1, 'Both agree on completed subscription visits');
     assert(subscriptionSummary.renewalRate === 100 && subscriptionAnalytics.renewalRate === 100, 'Both agree on renewal rate for eligible subscriptions');
     assert(subAnalytics.body.data.comparisons.subscriptions.revenue.current === subscriptionSummary.subscriptionRevenue, 'Subscription values agree across endpoints');
+
+    const subscriptionDashboard = await getSubscriptionAnalytics({ range: 'today' });
+    assert(subscriptionDashboard.kpis.totalSubscriptionRevenue === 200, 'Subscription dashboard excludes cancelled and older subscription values');
+    assert(subscriptionDashboard.kpis.totalVisits === 1, 'Subscription dashboard visits belong to the selected subscription cohort');
+    assert(subscriptionSummary.subscriptionRevenue === 200, 'Cancelled subscription value is excluded from subscription revenue');
+    assert(subscriptionSummary.cancelledSubscriptions === 1, 'Cancelled subscription remains visible in cancellation counts');
+    assert(bookingDashboard.body.data.totalOrders === 11, 'Subscription and visit records do not increase regular order count');
+    assert(bookingDashboard.body.data.totalRevenue === 2100, 'Subscription and visit values do not increase dashboard booking revenue');
+    assert(bookingRevenue.body.data.summary.completedRevenue === 2100, 'Regular booking revenue report excludes subscription values');
+    assert(subAnalytics.body.data.comparisons.revenue.current === 2100, 'Analytics regular booking revenue excludes subscription values');
 
     console.log('\n====================================================');
     console.log('🎉 ALL REPORTS & ANALYTICS TESTS PASSED WITH 100% SUCCESS!');
@@ -720,8 +757,8 @@ async function run() {
       await Booking.deleteMany({ id: { $in: seededBookingIds } });
     }
     if (subscriptionFixtureId) {
-      await prisma.subscriptionVisit.deleteMany({ where: { subscriptionId: subscriptionFixtureId } });
-      await prisma.subscription.deleteMany({ where: { id: subscriptionFixtureId } });
+      await prisma.subscriptionVisit.deleteMany({ where: { subscriptionId: { in: [subscriptionFixtureId, `${subscriptionFixtureId}-older`] } } });
+      await prisma.subscription.deleteMany({ where: { id: { in: [subscriptionFixtureId, `${subscriptionFixtureId}-cancelled`, `${subscriptionFixtureId}-older`] } } });
       await prisma.subscriptionPlan.deleteMany({ where: { id: subscriptionFixtureId } });
       await prisma.service.deleteMany({ where: { id: subscriptionFixtureId } });
     }

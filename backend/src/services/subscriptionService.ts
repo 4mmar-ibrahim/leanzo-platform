@@ -1,3 +1,4 @@
+import { parseDateFilter, type ReportPeriod } from './reportsService.js';
 import prisma, { inDatabaseTransaction } from '../config/prisma.js';
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
@@ -1018,51 +1019,29 @@ export async function getSubscriptionAnalytics(params?: {
   const whereSub: any = {};
   const now = new Date();
 
-  // Resolve Date Range
+  const dashboardPeriods: Record<string, ReportPeriod> = {
+    today: 'today',
+    yesterday: 'yesterday',
+    '7days': 'last_7_days',
+    '30days': 'last_30_days',
+    this_month: 'this_month',
+    last_month: 'last_month',
+    year: 'this_year',
+  };
+  const period = dashboardPeriods[params?.range ?? ''];
   let rangeStart: Date | undefined;
   let rangeEnd: Date | undefined;
-
-  if (params?.range) {
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-    const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-
-    switch (params.range) {
-      case 'today':
-        rangeStart = todayStart;
-        rangeEnd = todayEnd;
-        break;
-      case 'yesterday':
-        rangeStart = new Date(todayStart.getTime() - 24 * 60 * 60 * 1000);
-        rangeEnd = new Date(todayEnd.getTime() - 24 * 60 * 60 * 1000);
-        break;
-      case '7days':
-        rangeStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-        rangeEnd = now;
-        break;
-      case '30days':
-        rangeStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-        rangeEnd = now;
-        break;
-      case 'this_month':
-        rangeStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0);
-        rangeEnd = now;
-        break;
-      case 'last_month':
-        rangeStart = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0);
-        rangeEnd = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
-        break;
-      case 'year':
-        rangeStart = new Date(now.getFullYear(), 0, 1, 0, 0, 0);
-        rangeEnd = now;
-        break;
-      case 'custom':
-        if (params.startDate) rangeStart = new Date(params.startDate);
-        if (params.endDate) rangeEnd = new Date(`${params.endDate}T23:59:59.999Z`);
-        break;
+  if (period) {
+    const range = parseDateFilter({ period });
+    rangeStart = range.start;
+    rangeEnd = range.end;
+  } else if (!params?.range || params.range === 'custom') {
+    if (params?.startDate) {
+      rangeStart = parseDateFilter({ period: 'custom', startDate: params.startDate, endDate: params.startDate }).start;
     }
-  } else if (params?.startDate || params?.endDate) {
-    if (params.startDate) rangeStart = new Date(params.startDate);
-    if (params.endDate) rangeEnd = new Date(`${params.endDate}T23:59:59.999Z`);
+    if (params?.endDate) {
+      rangeEnd = parseDateFilter({ period: 'custom', startDate: params.endDate, endDate: params.endDate }).end;
+    }
   }
 
   if (rangeStart || rangeEnd) {
@@ -1071,17 +1050,14 @@ export async function getSubscriptionAnalytics(params?: {
     if (rangeEnd) whereSub.createdAt.lte = rangeEnd;
   }
 
-  const [
-    allSubs,
-    allVisits,
-    allRenewals,
-    cashbackRecords,
-    allPlans,
-  ] = await Promise.all([
-    prisma.subscription.findMany({ where: whereSub }),
-    prisma.subscriptionVisit.findMany(),
-    prisma.subscriptionRenewal.findMany(),
-    prisma.subscriptionCashback.findMany(),
+  const allSubs = await prisma.subscription.findMany({ where: whereSub });
+  const subscriptionIds = allSubs.map(subscription => subscription.id);
+  const [allVisits, allRenewals, cashbackRecords, allPlans] = await Promise.all([
+    prisma.subscriptionVisit.findMany({ where: { subscriptionId: { in: subscriptionIds } } }),
+    prisma.subscriptionRenewal.findMany({
+      where: { OR: [{ subscriptionId: { in: subscriptionIds } }, { newSubscriptionId: { in: subscriptionIds } }] },
+    }),
+    prisma.subscriptionCashback.findMany({ where: { subscriptionId: { in: subscriptionIds } } }),
     prisma.subscriptionPlan.findMany({ include: { service: true } }),
   ]);
 
@@ -1128,7 +1104,7 @@ export async function getSubscriptionAnalytics(params?: {
   }
 
   // Financials
-  const subscriptionRevenue = allSubs.reduce((acc, s) => acc + (s.price || 0), 0);
+  const subscriptionRevenue = allSubs.filter(s => s.status !== 'cancelled').reduce((acc, s) => acc + (s.price || 0), 0);
   const activeSubscriptionValue = allSubs
     .filter((s) => s.status === 'active')
     .reduce((acc, s) => acc + (s.price || 0), 0);
@@ -1157,7 +1133,7 @@ export async function getSubscriptionAnalytics(params?: {
   // Plan-Level Performance Breakdown
   const planBreakdown = allPlans.map((p) => {
     const planSubs = allSubs.filter((s) => s.planId === p.id);
-    const planRev = planSubs.reduce((acc, s) => acc + (s.price || 0), 0);
+    const planRev = planSubs.filter(s => s.status !== 'cancelled').reduce((acc, s) => acc + (s.price || 0), 0);
     const planRenewals = allRenewals.filter((r) => r.newPlanId === p.id).length;
     const planVisits = allVisits.filter((v) => {
       const sub = allSubs.find((s) => s.id === v.subscriptionId);

@@ -978,6 +978,11 @@ export async function getBookingsReport(filter: ReportFilter = {}) {
 // ==========================================
 // 9. ANALYTICS & COMPARATIVE GROWTH
 // ==========================================
+function sumNonCancelledSubscriptionValues(subscriptions: { status: string; price: number }[]) {
+  return subscriptions.reduce((total, subscription) =>
+    subscription.status === 'cancelled' ? total : total + (subscription.price || 0), 0);
+}
+
 export async function getAnalyticsOverview(filter: ReportFilter = {}) {
   const range = parseDateFilter(filter);
 
@@ -1087,8 +1092,8 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
     const prevSubsCount = prevSubs.length;
     const subsGrowth = calculateGrowth(currSubsCount, prevSubsCount);
 
-    const currSubsRevenue = currSubs.reduce((acc, s) => acc + (s.price || 0), 0);
-    const prevSubsRevenue = prevSubs.reduce((acc, s) => acc + (s.price || 0), 0);
+    const currSubsRevenue = sumNonCancelledSubscriptionValues(currSubs);
+    const prevSubsRevenue = sumNonCancelledSubscriptionValues(prevSubs);
     const subsRevenueGrowth = calculateGrowth(currSubsRevenue, prevSubsRevenue);
 
     const currActiveSubs = currSubs.filter((s) => s.status === 'active').length;
@@ -1132,7 +1137,7 @@ export async function getAnalyticsOverview(filter: ReportFilter = {}) {
           id: p.id,
           name: p.name,
           count: pSubs.length,
-          revenue: pSubs.reduce((acc, s) => acc + (s.price || 0), 0),
+          revenue: sumNonCancelledSubscriptionValues(pSubs),
           serviceTitle: p.service?.title || '',
         };
       })
@@ -1403,7 +1408,7 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
   }
 
   // Financials
-  const subscriptionRevenue = subs.reduce((acc, s) => acc + (s.price || 0), 0);
+  const subscriptionRevenue = sumNonCancelledSubscriptionValues(subs);
   const activeSubscriptionValue = subs
     .filter((s) => s.status === 'active')
     .reduce((acc, s) => acc + (s.price || 0), 0);
@@ -1441,7 +1446,7 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
   const planBreakdown = allPlans
     .map((p) => {
       const pSubs = subs.filter((s) => s.planId === p.id);
-      const pRevenue = pSubs.reduce((acc, s) => acc + (s.price || 0), 0);
+      const pRevenue = sumNonCancelledSubscriptionValues(pSubs);
       const pVisits = relevantVisits.filter((v) => {
         const sub = subs.find((s) => s.id === v.subscriptionId);
         return sub?.planId === p.id;
@@ -1489,7 +1494,7 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
       };
     }
     serviceMap[sId].count++;
-    serviceMap[sId].revenue += s.price || 0;
+    if (s.status !== 'cancelled') serviceMap[sId].revenue += s.price || 0;
   }
 
   const subscriptionsByService = Object.values(serviceMap)
@@ -1508,7 +1513,7 @@ export async function getSubscriptionsReport(filter: ReportFilter = {}) {
       timelineMap[dStr] = { count: 0, revenue: 0, visits: 0 };
     }
     timelineMap[dStr].count++;
-    timelineMap[dStr].revenue += s.price || 0;
+    if (s.status !== 'cancelled') timelineMap[dStr].revenue += s.price || 0;
   }
   for (const v of relevantVisits) {
     const dStr = v.date || (v.createdAt ? getCairoDateFromDate(v.createdAt) : range.startStr);

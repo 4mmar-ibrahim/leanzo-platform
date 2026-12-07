@@ -178,7 +178,7 @@ export function SubscriptionDashboardOverview() {
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
               <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-slate-500">إجمالي إيراد الاشتراكات</span>
+                  <span className="text-xs text-slate-500">قيمة الاشتراكات غير الملغاة</span>
                   <div className="w-7 h-7 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center">
                     <CreditCard className="w-3.5 h-3.5" />
                   </div>
@@ -186,7 +186,7 @@ export function SubscriptionDashboardOverview() {
                 <div className="text-lg font-black text-slate-900 dark:text-white">
                   {s.totalSubscriptionRevenue.toLocaleString()} ج.م
                 </div>
-                <span className="text-[10px] text-slate-400">إيراد فعلي محقق</span>
+                <span className="text-[10px] text-slate-400">إجمالي قيمة الاشتراكات في الفترة</span>
               </div>
 
               <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
@@ -347,7 +347,7 @@ export function SubscriptionDashboardOverview() {
                     <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400 font-semibold">
                       <th className="py-2.5 px-3">اسم الباقة</th>
                       <th className="py-2.5 px-3">عدد المشتركين</th>
-                      <th className="py-2.5 px-3">إجمالي الإيرادات</th>
+                      <th className="py-2.5 px-3">قيمة الاشتراكات غير الملغاة</th>
                       <th className="py-2.5 px-3">الزيارات المنفذة</th>
                       <th className="py-2.5 px-3">مرات التجديد</th>
                     </tr>

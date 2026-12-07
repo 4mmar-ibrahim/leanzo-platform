@@ -494,6 +494,39 @@ export async function getSubscriptionByIdAdmin(req: AuthenticatedAdminRequest, r
  */
 export async function deleteCustomerSubscriptionAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
+    if (req.query.permanent === 'true') {
+      const id = String(req.params.id);
+      await withBookingLock(SCHEDULE_LOCK, async () => {
+        const subscription = await prisma.subscription.findUnique({ where: { id } });
+        if (!subscription) throw Object.assign(new Error('الاشتراك غير موجود'), { statusCode: 404 });
+        if (subscription.status !== 'cancelled') {
+          throw Object.assign(new Error('ألغِ الاشتراك قبل حذفه نهائياً'), { statusCode: 409 });
+        }
+
+        const [retainedVisit, cashback, renewal, linkedSubscription] = await Promise.all([
+          prisma.subscriptionVisit.findFirst({
+            where: {
+              subscriptionId: id,
+              OR: [{ status: { not: 'cancelled' } }, { cashbackAwarded: { not: 0 } }, { cashbackAwardedAt: { not: null } }],
+            },
+            select: { id: true },
+          }),
+          prisma.subscriptionCashback.findFirst({ where: { subscriptionId: id }, select: { id: true } }),
+          prisma.subscriptionRenewal.findFirst({ where: { OR: [{ subscriptionId: id }, { newSubscriptionId: id }] }, select: { id: true } }),
+          prisma.subscription.findFirst({ where: { OR: [{ renewedFromId: id }, { renewedToId: id }] }, select: { id: true } }),
+        ]);
+        if (retainedVisit || cashback || renewal || linkedSubscription ||
+            subscription.usedVisits > 0 || subscription.renewedFromId || subscription.renewedToId) {
+          throw Object.assign(new Error('الاشتراك مرتبط بزيارات أو سجلات مالية محفوظة ولا يمكن حذفه نهائياً'), {
+            statusCode: 409, code: 'SUBSCRIPTION_HAS_HISTORY',
+          });
+        }
+        await prisma.subscription.delete({ where: { id } });
+      });
+      sendSuccess(res, { id, deleted: true }, 'تم حذف الاشتراك الملغي نهائياً');
+      return;
+    }
+
     const updated = await cancelCustomerSubscriptionAdmin(req.params.id as string, {
       id: req.admin?._id?.toString() || 'admin',
       name: req.admin?.name || 'Admin',
@@ -1012,6 +1045,31 @@ export async function cancelVisitAdmin(req: AuthenticatedAdminRequest, res: Resp
     sendSuccess(res, updated, 'تم إلغاء موعد الزيارة بنجاح');
   } catch (err: any) {
     sendError(res, err.message, err.statusCode || 400, err.code);
+  }
+}
+
+export async function deleteCancelledVisitAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
+  const id = String(req.params.id);
+  try {
+    const result = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const visit = await prisma.subscriptionVisit.findUnique({
+        where: { id },
+        select: { status: true, cashbackAwarded: true, cashbackAwardedAt: true, _count: { select: { cashbacks: true } } },
+      });
+      if (!visit) return 'missing';
+      if (visit.status !== 'cancelled' || visit._count.cashbacks > 0 || visit.cashbackAwarded || visit.cashbackAwardedAt) return 'protected';
+      await prisma.subscriptionVisit.delete({ where: { id } });
+      return 'deleted';
+    });
+    if (result === 'missing') {
+      sendError(res, 'زيارة الاشتراك غير موجودة', 404);
+    } else if (result === 'protected') {
+      sendError(res, 'الحذف متاح للزيارات الملغية التي ليس لها سجل مالي', 409);
+    } else {
+      sendSuccess(res, { id, deleted: true }, 'تم حذف الزيارة الملغية نهائياً');
+    }
+  } catch {
+    sendError(res, 'تعذر حذف زيارة الاشتراك', 500);
   }
 }
 

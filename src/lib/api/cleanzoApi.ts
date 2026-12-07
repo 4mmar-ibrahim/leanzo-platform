@@ -791,11 +791,11 @@ export const cleanzoApi = {
         isAdmin: true,
         body: JSON.stringify({ notes }),
       }),
-    assignTechnician: (orderId: string, technicianId: string) =>
+    assignTechnician: (orderId: string, technicianId: string, expectedStatus?: 'confirmed') =>
       apiRequest<Order>(`/bookings/admin/${orderId}/assign`, {
         method: 'PUT',
         isAdmin: true,
-        body: JSON.stringify({ technicianId }),
+        body: JSON.stringify({ technicianId, expectedStatus }),
       }),
     rescheduleOrder: (orderId: string, data: { newDate: string; newTime: string; reason?: string }) =>
       apiRequest<Order>(`/bookings/admin/${orderId}/reschedule`, {

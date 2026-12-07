@@ -25,6 +25,7 @@ import {
 import { apiGet, apiPut, apiPost } from '@/lib/api';
 import { toast } from 'sonner';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
+import { DeleteSubscriptionButton } from '@/components/admin/subscriptions/DeleteSubscriptionButton';
 
 export default function AdminSubscriptionVisitsPage() {
   const [visits, setVisits] = useState<any[]>([]);
@@ -402,6 +403,12 @@ export default function AdminSubscriptionVisitsPage() {
                         >
                           <Eye className="w-3.5 h-3.5" />
                         </Link>
+                        <DeleteSubscriptionButton
+                          id={visit.id}
+                          visit
+                          cancelled={visit.status === 'cancelled'}
+                          onDeleted={() => setVisits(current => current.filter(item => item.id !== visit.id))}
+                        />
                       </div>
                     </td>
                   </tr>

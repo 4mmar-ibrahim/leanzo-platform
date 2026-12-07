@@ -733,8 +733,37 @@ async function runCategorySchedulingEngineTests() {
     } finally {
       for (const id of ids) await exceptionRequest(`/${id}`, 'DELETE');
     }
-    await prisma.subscriptionVisit.deleteMany({ where: { subscriptionId: subscription.id } });
-    await prisma.subscription.delete({ where: { id: subscription.id } });
+    const deleteSubscriptionRecord = (path: string) => fetch(`${baseUrl}/api/subscriptions/admin/${path}`, {
+      method: 'DELETE', headers: adminHeaders,
+    });
+    const visitToDelete = await prisma.subscriptionVisit.findFirstOrThrow({ where: { subscriptionId: subscription.id } });
+    assert((await deleteSubscriptionRecord(`visits/${visitToDelete.id}`)).status === 409,
+      'A scheduled subscription visit cannot be permanently deleted');
+    const cancellation = await deleteSubscriptionRecord(subscription.id);
+    assert(cancellation.ok && (await cancellation.json() as any).data.status === 'cancelled',
+      'Cancelling a subscription returns its actual status');
+    const fetchSubscriptionReport = async () => {
+      const response = await fetch(`${baseUrl}/api/reports/subscriptions?period=all`, { headers: adminHeaders });
+      assert(response.ok, 'Admin can load the subscription report');
+      return (await response.json() as any).data.summary;
+    };
+    const reportBeforeDeletion = await fetchSubscriptionReport();
+    const visitDeletion = await deleteSubscriptionRecord(`visits/${visitToDelete.id}`);
+    assert(visitDeletion.ok && (await visitDeletion.json() as any).data.deleted === true &&
+      !(await prisma.subscriptionVisit.findUnique({ where: { id: visitToDelete.id } })),
+      'Deleting a cancelled visit removes it from the database');
+    const reportAfterVisitDeletion = await fetchSubscriptionReport();
+    assert(reportAfterVisitDeletion.cancelledVisits === reportBeforeDeletion.cancelledVisits - 1 &&
+      reportAfterVisitDeletion.totalVisits === reportBeforeDeletion.totalVisits - 1 &&
+      reportAfterVisitDeletion.subscriptionRevenue === reportBeforeDeletion.subscriptionRevenue,
+      'Deleting a cancelled visit updates report counts without changing recognized revenue');
+    const subscriptionDeletion = await deleteSubscriptionRecord(`${subscription.id}?permanent=true`);
+    assert(subscriptionDeletion.ok && (await subscriptionDeletion.json() as any).data.deleted === true &&
+      !(await prisma.subscription.findUnique({ where: { id: subscription.id } })),
+      'Deleting a cancelled subscription removes it from the database');
+    const reportAfterSubscriptionDeletion = await fetchSubscriptionReport();
+    assert(reportAfterSubscriptionDeletion.cancelledSubscriptions === reportAfterVisitDeletion.cancelledSubscriptions - 1,
+      'Deleting a cancelled subscription updates the report count');
     const durationAddon = await prisma.serviceAddon.upsert({
       where: { id: 'scheduling-test-duration-addon' },
       update: {},

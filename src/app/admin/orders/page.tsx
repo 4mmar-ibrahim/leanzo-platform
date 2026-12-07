@@ -29,7 +29,9 @@ import { useTechnicianStore } from '@/store/useTechnicianStore';
 import { generateOfficialInvoiceHtml, printHtmlDocument } from '@/lib/printUtils';
 import { OrderStatus, ServiceCategory } from '@/types';
 import { Sparkles, ShoppingBag } from 'lucide-react';
-import { apiGet } from '@/lib/api';
+import { apiDelete, apiGet } from '@/lib/api';
+import { cleanzoApi } from '@/lib/api/cleanzoApi';
+import { Dialog } from '@/components/ui/Dialog';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
@@ -60,6 +62,9 @@ const ORDER_STATUS_OPTIONS: StatusOption[] = [
 export default function AdminOrdersPage() {
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
   const canChangeStatus = hasPermission(currentAdmin, 'orders.status');
+  const canAssignTechnician = ['assign', 'assign_technician', 'change_technician', 'edit', 'manage']
+    .some(action => hasPermission(currentAdmin, `orders.${action}`));
+  const canDeleteVisit = hasPermission(currentAdmin, 'subscriptions.delete');
   const canDeleteOrder = hasPermission(currentAdmin, 'orders.delete');
   const canExportCSV = hasPermission(currentAdmin, 'reports.export') || hasPermission(currentAdmin, 'orders.view');
 
@@ -153,17 +158,31 @@ export default function AdminOrdersPage() {
   }, [dateFrom, dateTo]);
 
   const [selectedOrderIds, setSelectedOrderIds] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkAssignOpen, setBulkAssignOpen] = useState(false);
+  const [bulkTechnicianId, setBulkTechnicianId] = useState('');
   const [page, setPage] = useState(1);
   const itemsPerPage = 10;
-  const [orderToDelete, setOrderToDelete] = useState<any | null>(null);
+  const [orderToDelete, setOrderToDelete] = useState<{ id: string; itemType: 'normal' | 'subscription'; serviceTitle: string; customerName: string; price: number } | null>(null);
   const [isDeletingOrder, setIsDeletingOrder] = useState<boolean>(false);
 
   const handleDeleteOrder = async () => {
     if (!orderToDelete) return;
     setIsDeletingOrder(true);
     try {
-      await deleteOrder(orderToDelete.id);
-      toast.success(`تم حذف الطلب رقم #${String(orderToDelete.id).slice(-6)} بنجاح`);
+      if (orderToDelete.itemType === 'subscription') {
+        const { data } = await apiDelete<{ deleted: boolean }>(
+          `/subscriptions/admin/visits/${encodeURIComponent(orderToDelete.id)}`, { isAdmin: true }
+        );
+        if (data?.deleted !== true) {
+          throw new Error('الخادم لم يؤكد حذف الزيارة نهائيًا.');
+        }
+        setSubscriptionVisits(visits => visits.filter(visit => visit.id !== orderToDelete.id));
+        void fetchSubscriptionVisits();
+      } else {
+        await deleteOrder(orderToDelete.id);
+      }
+      toast.success(orderToDelete.itemType === 'subscription' ? 'تم حذف الزيارة الملغية نهائياً' : 'تم حذف الطلب نهائياً');
       setOrderToDelete(null);
     } catch (err: any) {
       toast.error(err.message || 'فشل حذف الطلب');
@@ -345,14 +364,20 @@ export default function AdminOrdersPage() {
 
   const loadingAppointments = (orderType !== 'subscription' && isLoading) || (orderType !== 'normal' && loadingVisits);
   const totalPages = Math.ceil(combinedItems.length / itemsPerPage) || 1;
-  const paginatedOrders = combinedItems.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+  const visiblePage = Math.min(page, totalPages);
+  const paginatedOrders = combinedItems.slice((visiblePage - 1) * itemsPerPage, visiblePage * itemsPerPage);
+
+  const visibleNormalOrders = paginatedOrders.filter(order => order.itemType === 'normal');
+  const selectedOrders = visibleNormalOrders.filter(order => selectedOrderIds.includes(order.id));
+  const allVisibleSelected = visibleNormalOrders.length > 0 && selectedOrders.length === visibleNormalOrders.length;
+  const pendingOrders = selectedOrders.filter(order => order.status === 'pending');
+  const confirmedOrders = selectedOrders.filter(order => order.status === 'confirmed');
+  const readyOrders = selectedOrders.filter(order => order.status === 'assigned' || order.status === 'on_the_way');
+  const executingOrders = selectedOrders.filter(order => order.status === 'in_progress');
+  const cancellableOrders = selectedOrders.filter(order => order.status !== 'completed' && order.status !== 'cancelled');
 
   const toggleSelectAll = () => {
-    if (selectedOrderIds.length === paginatedOrders.length) {
-      setSelectedOrderIds([]);
-    } else {
-      setSelectedOrderIds(paginatedOrders.map((o) => o.id));
-    }
+    setSelectedOrderIds(allVisibleSelected ? [] : visibleNormalOrders.map(order => order.id));
   };
 
   const toggleSelectOrder = (id: string) => {
@@ -378,16 +403,36 @@ export default function AdminOrdersPage() {
     }
   };
 
-  const handleBulkStatus = async (status: OrderStatus) => {
-    if (selectedOrderIds.length === 0) return;
-    for (const id of selectedOrderIds) {
-      try {
-        await updateOrderStatusApi(id, status);
-      } catch {}
+  const runBulkAction = async (targets: { id: string }[], update: (id: string) => Promise<unknown>) => {
+    if (bulkBusy || targets.length === 0) return;
+    setBulkBusy(true);
+    const succeeded = new Set<string>();
+    const failures: string[] = [];
+    try {
+      for (const { id } of targets) {
+        try {
+          await update(id);
+          succeeded.add(id);
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : 'تعذر تنفيذ الإجراء';
+          failures.push(`#${id.slice(-6)}: ${reason}`);
+        }
+      }
+      setSelectedOrderIds(ids => ids.filter(id => !succeeded.has(id)));
+      if (succeeded.size) toast.success(`تم تحديث ${succeeded.size} من ${targets.length} طلبات`);
+      if (failures.length) toast.error(`تعذر تحديث ${failures.length} طلبات`, { description: failures[0] });
+      loadOrders();
+    } finally {
+      setBulkBusy(false);
     }
-    toast.success(`تم تحديث حالة ${selectedOrderIds.length} طلبات بنجاح إلى: ${status}`);
-    setSelectedOrderIds([]);
   };
+
+  const bulkStatusActions = [
+    { targets: pendingOrders, status: 'confirmed', label: 'استلام' },
+    { targets: readyOrders, status: 'in_progress', label: 'بدء التنفيذ' },
+    { targets: executingOrders, status: 'completed', label: 'إكمال' },
+    { targets: cancellableOrders, status: 'cancelled', label: 'إلغاء' },
+  ] as const;
 
   const handleExportCSV = () => {
     const header = 'رقم الطلب,الخدمة,التصنيف,التاريخ,الوقت,السعر,الحالة\n';
@@ -556,27 +601,54 @@ export default function AdminOrdersPage() {
         onFilterChange={handleFilterChange}
       />
 
-      {/* Bulk Action Bar - Only if user has orders.status permission */}
-      {selectedOrderIds.length > 0 && canChangeStatus && (
-        <div className="flex flex-wrap items-center justify-between p-3 rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-xs animate-in fade-in">
-          <span className="font-bold text-sky-700 dark:text-sky-300">
-            تم تحديد {selectedOrderIds.length} طلبات
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => handleBulkStatus('confirmed')}
-              className="px-3 py-1.5 rounded-xl bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors cursor-pointer"
-            >
-              استلام الطلبات المحددة
-            </button>
-            <button
-              onClick={() => handleBulkStatus('cancelled')}
-              className="px-3 py-1.5 rounded-xl bg-rose-600 text-white font-semibold hover:bg-rose-700 transition-colors cursor-pointer"
-            >
-              إلغاء المحددة
-            </button>
+      {selectedOrders.length > 0 && (canChangeStatus || canAssignTechnician) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs dark:border-sky-800 dark:bg-sky-950/40">
+          <span className="font-bold text-sky-700 dark:text-sky-300">تم تحديد {selectedOrders.length} طلبات</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {canAssignTechnician && confirmedOrders.length > 0 && (
+              <button type="button" disabled={bulkBusy}
+                onClick={() => { setBulkTechnicianId(''); setBulkAssignOpen(true); }}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 font-bold text-white hover:bg-indigo-700 disabled:opacity-50">
+                <HardHat className="size-4" aria-hidden="true" />
+                تعيين فني ({confirmedOrders.length})
+              </button>
+            )}
+            {canChangeStatus && bulkStatusActions.filter(action => action.targets.length > 0).map(action => (
+              <button key={action.status} type="button" disabled={bulkBusy}
+                onClick={() => void runBulkAction(action.targets, id => updateOrderStatusApi(id, action.status))}
+                className={cn('min-h-11 rounded-xl px-3 font-bold text-white disabled:opacity-50',
+                  action.status === 'cancelled' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-sky-600 hover:bg-sky-700')}>
+                {action.label} ({action.targets.length})
+              </button>
+            ))}
           </div>
         </div>
+      )}
+
+      {bulkAssignOpen && (
+        <Dialog isOpen onClose={() => { if (!bulkBusy) setBulkAssignOpen(false); }}
+          title="تعيين فني للطلبات المؤكدة" maxWidth="sm">
+          <form className="space-y-4" onSubmit={async event => {
+            event.preventDefault();
+            if (!canAssignTechnician || !bulkTechnicianId || bulkBusy) return;
+            await runBulkAction(confirmedOrders, id => cleanzoApi.admin.assignTechnician(id, bulkTechnicianId, 'confirmed'));
+            setBulkAssignOpen(false);
+          }}>
+            <label className="block space-y-1 text-sm font-semibold">
+              <span>الفني المسؤول</span>
+              <select required disabled={bulkBusy} value={bulkTechnicianId}
+                onChange={event => setBulkTechnicianId(event.target.value)}
+                className="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 dark:border-slate-700 dark:bg-slate-900">
+                <option value="">{technicians.length ? 'اختر فنيًا' : 'لا يوجد فنيون متاحون للاختيار'}</option>
+                {technicians.map(technician => <option key={technician.id} value={technician.id}>{technician.name}</option>)}
+              </select>
+            </label>
+            <button type="submit" disabled={bulkBusy || !bulkTechnicianId || confirmedOrders.length === 0}
+              className="min-h-11 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white disabled:opacity-50">
+              {bulkBusy ? 'جاري التعيين…' : `تعيين الفني لـ ${confirmedOrders.length} طلبات`}
+            </button>
+          </form>
+        </Dialog>
       )}
 
       {/* Orders List Container */}
@@ -606,6 +678,7 @@ export default function AdminOrdersPage() {
                         <input
                           type="checkbox"
                           checked={isSelected}
+                          disabled={bulkBusy}
                           onChange={() => toggleSelectOrder(order.id)}
                           className="rounded-sm border-slate-400"
                         />
@@ -640,6 +713,14 @@ export default function AdminOrdersPage() {
                       {order.technicianName}
                     </span>
                     <div className="flex items-center gap-2">
+                      {isSub && canDeleteVisit && order.status === 'cancelled' && (
+                        <button type="button" title="حذف الزيارة الملغية نهائياً" aria-label="حذف الزيارة الملغية نهائياً"
+                          onClick={() => setOrderToDelete({ ...order, customerName: order.raw.customerName || 'العميل' })}
+                          className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-bold text-rose-600 hover:bg-rose-600 hover:text-white dark:text-rose-400">
+                          <Trash2 className="size-4" aria-hidden="true" />
+                          <span>حذف نهائي</span>
+                        </button>
+                      )}
                       {isSub ? (
                         <button
                           type="button"
@@ -660,7 +741,7 @@ export default function AdminOrdersPage() {
                           {canDeleteOrder && (
                             <button
                               type="button"
-                              onClick={() => setOrderToDelete(order.raw)}
+                              onClick={() => setOrderToDelete({ ...order, customerName: order.raw.customerName || 'العميل' })}
                               className="min-h-11 rounded-lg bg-rose-500/10 px-2.5 text-[11px] font-bold text-rose-600 dark:text-rose-400"
                             >
                               حذف نهائياً
@@ -674,7 +755,7 @@ export default function AdminOrdersPage() {
                               استلام
                             </button>
                           )}
-                          {order.status === 'confirmed' && canChangeStatus && (
+                          {order.status === 'confirmed' && canAssignTechnician && (
                             <Link
                               href={`/admin/orders/${order.id}`}
                               className="px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-600 text-[11px] font-bold hover:bg-indigo-500 hover:text-white transition-colors cursor-pointer"
@@ -682,7 +763,7 @@ export default function AdminOrdersPage() {
                               تعيين فني
                             </Link>
                           )}
-                          {order.status === 'assigned' && canChangeStatus && (
+                          {(order.status === 'assigned' || order.status === 'on_the_way') && canChangeStatus && (
                             <button
                               onClick={() => handleQuickStatus(order.id, 'in_progress', 'بدء تنفيذ الخدمة')}
                               className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-600 text-[11px] font-bold hover:bg-blue-600 hover:text-white transition-colors cursor-pointer"
@@ -716,10 +797,9 @@ export default function AdminOrdersPage() {
                 <th className="py-3.5 px-4 w-10 text-center">
                   <input
                     type="checkbox"
-                    checked={
-                      paginatedOrders.filter((i) => i.itemType === 'normal').length > 0 &&
-                      selectedOrderIds.length === paginatedOrders.filter((i) => i.itemType === 'normal').length
-                    }
+                    checked={allVisibleSelected}
+                    disabled={bulkBusy || visibleNormalOrders.length === 0}
+                    aria-label="تحديد الطلبات العادية الظاهرة"
                     onChange={toggleSelectAll}
                     className="rounded-sm border-slate-400 cursor-pointer"
                   />
@@ -759,7 +839,8 @@ export default function AdminOrdersPage() {
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            onChange={() => toggleSelectOrder(order.id)}
+                            disabled={bulkBusy}
+                          onChange={() => toggleSelectOrder(order.id)}
                             className="rounded-sm border-slate-400 cursor-pointer"
                           />
                         ) : (
@@ -821,6 +902,14 @@ export default function AdminOrdersPage() {
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
+                          {isSub && canDeleteVisit && order.status === 'cancelled' && (
+                            <button type="button" title="حذف الزيارة الملغية نهائياً" aria-label="حذف الزيارة الملغية نهائياً"
+                              onClick={() => setOrderToDelete({ ...order, customerName: order.raw.customerName || 'العميل' })}
+                              className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-bold text-rose-600 hover:bg-rose-600 hover:text-white dark:text-rose-400">
+                              <Trash2 className="size-4" aria-hidden="true" />
+                              <span>حذف نهائي</span>
+                            </button>
+                          )}
                           {isSub ? (
                             <button
                               type="button"
@@ -860,7 +949,7 @@ export default function AdminOrdersPage() {
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                              {order.status === 'confirmed' && canChangeStatus && (
+                              {order.status === 'confirmed' && canAssignTechnician && (
                                 <Link
                                   href={`/admin/orders/${order.id}`}
                                   className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-600 hover:bg-indigo-600 hover:text-white transition-colors cursor-pointer"
@@ -869,7 +958,7 @@ export default function AdminOrdersPage() {
                                   <HardHat className="w-3.5 h-3.5" />
                                 </Link>
                               )}
-                              {order.status === 'assigned' && canChangeStatus && (
+                              {(order.status === 'assigned' || order.status === 'on_the_way') && canChangeStatus && (
                                 <button
                                   onClick={() =>
                                     handleQuickStatus(order.id, 'in_progress', 'بدء تنفيذ الخدمة')
@@ -904,7 +993,7 @@ export default function AdminOrdersPage() {
                               )}
                               {canDeleteOrder && (
                                 <button
-                                  onClick={() => setOrderToDelete(order.raw)}
+                                  onClick={() => setOrderToDelete({ ...order, customerName: order.raw.customerName || 'العميل' })}
                                   className="p-1.5 rounded-lg bg-rose-500/10 text-rose-500 hover:bg-rose-500 hover:text-white transition-colors"
                                   title="حذف الطلب نهائياً"
                                 >
@@ -926,23 +1015,23 @@ export default function AdminOrdersPage() {
         {/* Pagination Footer */}
         <div className="p-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
           <span>
-            عرض {(page - 1) * itemsPerPage + 1} إلى{' '}
-            {Math.min(page * itemsPerPage, combinedItems.length)} من إجمالي {combinedItems.length} عنصر
+            عرض {(visiblePage - 1) * itemsPerPage + 1} إلى{' '}
+            {Math.min(visiblePage * itemsPerPage, combinedItems.length)} من إجمالي {combinedItems.length} عنصر
           </span>
           <div className="flex items-center gap-1">
             <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
+              onClick={() => setPage(Math.max(1, visiblePage - 1))}
+              disabled={visiblePage === 1}
               className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               السابق
             </button>
             <span className="px-3 font-semibold text-slate-700 dark:text-slate-300">
-              {page} / {totalPages}
+              {visiblePage} / {totalPages}
             </span>
             <button
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
+              onClick={() => setPage(Math.min(totalPages, visiblePage + 1))}
+              disabled={visiblePage === totalPages}
               className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-800 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               التالي
@@ -961,9 +1050,9 @@ export default function AdminOrdersPage() {
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  تأكيد حذف الطلب #{String(orderToDelete.id).slice(-6)}
+                  تأكيد حذف {orderToDelete.itemType === 'subscription' ? 'الزيارة الملغية' : 'الطلب'} #{String(orderToDelete.id).slice(-6)}
                 </h3>
-                <p className="text-xs text-slate-400">سيتم مسح سجل هذا الطلب نهائياً</p>
+                <p className="text-xs text-slate-400">سيتم مسح هذا السجل نهائياً</p>
               </div>
             </div>
 
@@ -971,18 +1060,18 @@ export default function AdminOrdersPage() {
               <div className="flex justify-between">
                 <span className="text-slate-500">الخدمة:</span>
                 <span className="font-bold text-slate-900 dark:text-white">
-                  {orderToDelete.service?.title || (orderToDelete as any).serviceSnapshot?.title || 'خدمة كلينزو'}
+                  {orderToDelete.serviceTitle}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">العميل:</span>
                 <span className="font-bold text-slate-900 dark:text-white">
-                  {orderToDelete.customerName || (orderToDelete as any).customerSnapshot?.name || 'العميل'}
+                  {orderToDelete.customerName}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">المبلغ:</span>
-                <span className="font-bold text-slate-900 dark:text-white">{orderToDelete.finalPrice} ج.م</span>
+                <span className="font-bold text-slate-900 dark:text-white">{orderToDelete.price} ج.م</span>
               </div>
             </div>
 
@@ -1002,7 +1091,7 @@ export default function AdminOrdersPage() {
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white flex items-center gap-2 shadow-xs transition-colors"
               >
                 {isDeletingOrder ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                <span>تأكيد حذف الطلب نهائياً</span>
+                <span>تأكيد الحذف نهائياً</span>
               </button>
             </div>
           </div>

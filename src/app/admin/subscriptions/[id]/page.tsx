@@ -226,7 +226,7 @@ export default function AdminSubscriptionDetailPage({ params }: { params: Promis
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <DeleteSubscriptionButton id={sub.id} onDeleted={() => router.push('/admin/subscriptions')} />
+          <DeleteSubscriptionButton id={sub.id} cancelled={sub.status === 'cancelled'} onDeleted={() => router.push('/admin/subscriptions')} />
           <button
             disabled={sub.status === 'cancelled'}
             onClick={() => setActiveModal('status')}
@@ -431,6 +431,12 @@ export default function AdminSubscriptionDetailPage({ params }: { params: Promis
                           )}
 
                           {/* Complete action */}
+                          <DeleteSubscriptionButton
+                            id={visit.id}
+                            visit
+                            cancelled={visit.status === 'cancelled'}
+                            onDeleted={() => void fetchSubscription()}
+                          />
                           {visit.status === 'scheduled' && (
                             <button
                               onClick={() => handleUpdateVisitStatus(visit.id, 'completed')}
