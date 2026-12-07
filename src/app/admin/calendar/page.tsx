@@ -33,6 +33,8 @@ import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/SubscriptionVisitDetailsModal';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { useOrderStore } from '@/store/useOrderStore';
+import { useAdminStore } from '@/store/useAdminStore';
+import { hasPermission } from '@/lib/permissions';
 import { useTechnicianStore } from '@/store/useTechnicianStore';
 import { Order, OrderStatus } from '@/types';
 import { cn } from '@/lib/utils';
@@ -99,6 +101,20 @@ export default function AdminCalendarPage() {
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
   const [currentDate, setCurrentDate] = useState(getCairoToday);
   const [selectedBooking, setSelectedBooking] = useState<Order | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+  const currentAdmin = useAdminStore((state) => state.currentAdmin);
+  const canChangeStatus = hasPermission(currentAdmin, 'orders.status');
+  const bookingStatus = selectedBooking?.status;
+  const hasTechnician = Boolean(selectedBooking?.technician?.id ||
+    (selectedBooking as (Order & { assignedTechnicianId?: string }) | null)?.assignedTechnicianId);
+  const nextAction = bookingStatus === 'pending'
+    ? { status: 'confirmed', label: 'تأكيد الموعد' } as const
+    : hasTechnician && (bookingStatus === 'assigned' || bookingStatus === 'on_the_way' || bookingStatus === 'confirmed')
+      ? { status: 'in_progress', label: 'بدء التنفيذ' } as const
+      : hasTechnician && bookingStatus === 'in_progress'
+        ? { status: 'completed', label: 'إكمال الطلب' } as const
+        : null;
+  const canCancelBooking = bookingStatus !== 'completed' && bookingStatus !== 'cancelled';
   const [selectedVisit, setSelectedVisit] = useState<CalendarVisit | null>(null);
   const [visits, setVisits] = useState<CalendarVisit[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -363,6 +379,8 @@ export default function AdminCalendarPage() {
 
   // Handle status update
   const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
+    if (updatingStatus) return;
+    setUpdatingStatus(true);
     try {
       await cleanzoApi.admin.updateOrderStatus(orderId, newStatus);
       updateOrderStatusStore(orderId, newStatus);
@@ -370,11 +388,13 @@ export default function AdminCalendarPage() {
         prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
       );
       if (selectedBooking && selectedBooking.id === orderId) {
-        setSelectedBooking((prev) => (prev ? { ...prev, status: newStatus } : null));
+        setSelectedBooking((prev) => (prev?.id === orderId ? { ...prev, status: newStatus } : prev));
       }
       toast.success('تم تحديث حالة الموعد بنجاح');
     } catch (err: any) {
       toast.error(err.message || 'فشل تحديث حالة الموعد');
+    } finally {
+      setUpdatingStatus(false);
     }
   };
 
@@ -922,12 +942,12 @@ export default function AdminCalendarPage() {
       />
       {selectedBooking && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
-          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+          <div className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2">
                 <CalendarIcon className="w-4 h-4 text-sky-500" />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  تفاصيل موعد الحجز #{selectedBooking.id}
+                  تفاصيل موعد الحجز <bdi dir="ltr" className="inline-block break-all">#{selectedBooking.id}</bdi>
                 </h3>
               </div>
               <button
@@ -1001,28 +1021,30 @@ export default function AdminCalendarPage() {
               </p>
             </div>
 
-            <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
               <Link
                 href={`/admin/orders/${selectedBooking.id}`}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-500 hover:text-sky-600"
+                className="inline-flex min-h-11 items-center gap-1.5 text-xs font-bold text-sky-500 hover:text-sky-600"
               >
                 <Eye className="w-3.5 h-3.5" />
                 <span>فتح صفحة الطلب الكاملة</span>
               </Link>
 
-              <div className="flex items-center gap-2">
-                {selectedBooking.status !== 'confirmed' && (
+              <div className="flex flex-wrap items-center gap-2">
+                {canChangeStatus && nextAction && (
                   <button
-                    onClick={() => handleUpdateStatus(selectedBooking.id, 'confirmed')}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors"
+                    onClick={() => handleUpdateStatus(selectedBooking.id, nextAction.status)}
+                    disabled={updatingStatus}
+                    className="min-h-11 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
                   >
-                    تأكيد الموعد
+                    {nextAction.label}
                   </button>
                 )}
-                {selectedBooking.status !== 'cancelled' && (
+                {canChangeStatus && canCancelBooking && (
                   <button
                     onClick={() => handleUpdateStatus(selectedBooking.id, 'cancelled')}
-                    className="px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 text-xs font-bold transition-colors"
+                    disabled={updatingStatus}
+                    className="min-h-11 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 text-xs font-bold transition-colors disabled:opacity-50"
                   >
                     إلغاء الموعد
                   </button>
