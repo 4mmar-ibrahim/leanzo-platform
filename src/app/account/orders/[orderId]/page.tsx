@@ -1,5 +1,7 @@
 'use client';
 
+import { InvoiceAdjustmentLines } from '@/components/orders/InvoiceAdjustmentLines';
+
 import { useSupportWhatsApp } from '@/lib/supportWhatsApp';
 import React, { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -462,9 +464,12 @@ export default function OrderDetailsPage() {
 
         <div className="flex justify-between text-xs text-slate-600 dark:text-slate-400">
           <span>{t.booking.serviceFee}</span>
-          <span className="text-[#0866C6] dark:text-[#83AED0] font-bold">{t.booking.free}</span>
+          <span className="text-[#0866C6] dark:text-[#83AED0] font-bold">
+            {order.serviceFee ? <bdi dir="ltr">{order.serviceFee} {isAr ? 'ج.م' : 'EGP'}</bdi> : t.booking.free}
+          </span>
         </div>
 
+        <InvoiceAdjustmentLines order={order} isAr={isAr} />
         <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex justify-between items-baseline">
           <span className="text-sm font-bold text-slate-900 dark:text-white">
             {t.booking.finalTotal}

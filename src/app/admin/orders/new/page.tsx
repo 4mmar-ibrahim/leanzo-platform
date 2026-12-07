@@ -22,7 +22,7 @@ import { useServiceStore } from '@/store/useServiceStore';
 import { useOrderStore } from '@/store/useOrderStore';
 import { useAdminStore } from '@/store/useAdminStore';
 import { useActivityLogStore } from '@/store/useActivityLogStore';
-import { CustomerProfile } from '@/types';
+import { Address, CustomerProfile } from '@/types';
 import { AdminStepCustomerSelect } from '@/components/admin/orders/AdminStepCustomerSelect';
 import { StepService } from '@/components/booking/StepService';
 import { StepDateTime } from '@/components/booking/StepDateTime';
@@ -30,7 +30,6 @@ import { StepAddress } from '@/components/booking/StepAddress';
 import { StepReview } from '@/components/booking/StepReview';
 import { Button } from '@/components/ui/Button';
 import { toast } from 'sonner';
-import { validateEgyptianPhone } from '@/lib/validation/phoneValidation';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 
 function AdminNewBookingContent() {
@@ -58,18 +57,16 @@ function AdminNewBookingContent() {
     category,
     selectedDate,
     selectedTime,
-    selectedAddress,
     notes,
     promoCode,
     getFinalPrice,
     getTotalDuration,
     resetBooking,
-    setGuestInfo,
-    guestName,
-    guestPhone,
   } = useBookingStore();
 
-  const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
+  const [customerDraft, setCustomerDraft] = useState<{ customer: CustomerProfile; address: Address | null } | null>(null);
+  const selectedCustomer = customerDraft?.customer ?? null;
+  const selectedAddress = customerDraft?.address ?? null;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [mounted, setMounted] = useState(false);
 
@@ -77,7 +74,7 @@ function AdminNewBookingContent() {
   useEffect(() => {
     setMounted(true);
     resetBooking();
-    setSelectedCustomer(null);
+    setCustomerDraft(null);
     setStep(1);
     fetchCategories();
     fetchAdminServices();
@@ -110,14 +107,7 @@ function AdminNewBookingContent() {
     if (currentStep === 3) return !!selectedDate && !!selectedTime;
 
     // Step 4: Address
-    if (currentStep === 4) {
-      if (!selectedAddress) return false;
-      // If customer is already selected by admin, do not block on strict regex (phone may be legacy/test)
-      if (selectedCustomer) return true;
-      const effectiveName = (guestName || (selectedAddress as any)?.customerName || '').trim();
-      const effectivePhone = (guestPhone || selectedAddress?.customerPhone || '').trim();
-      return !!effectiveName && (effectivePhone.length >= 8 || validateEgyptianPhone(effectivePhone).isValid);
-    }
+    if (currentStep === 4) return Boolean(selectedCustomer && selectedAddress);
 
     return true;
   };
@@ -138,17 +128,7 @@ function AdminNewBookingContent() {
       } else if (currentStep === 3) {
         toast.error(isAr ? 'يرجى اختيار التاريخ والوقت المفضل للزيارة' : 'Please select date and time');
       } else if (currentStep === 4) {
-        if (!selectedAddress) {
-          toast.error(isAr ? 'يرجى تحديد أو إضافة عنوان الخدمة للعميل' : 'Please enter service address for the customer');
-        } else if (!selectedCustomer) {
-          const effectiveName = (guestName || (selectedAddress as any)?.customerName || '').trim();
-          const effectivePhone = (guestPhone || selectedAddress?.customerPhone || '').trim();
-          if (!effectiveName) {
-            toast.error(isAr ? 'يرجى إدخال اسم العميل بشكل صحيح' : 'Please enter customer name');
-          } else if (!effectivePhone || effectivePhone.length < 8) {
-            toast.error(isAr ? 'يرجى إدخال رقم هاتف صحيح للتواصل' : 'Please enter valid phone');
-          }
-        }
+        toast.error(isAr ? 'يرجى تحديد أو إضافة عنوان الخدمة للعميل' : 'Please enter service address for the customer');
       }
       return;
     }
@@ -164,14 +144,15 @@ function AdminNewBookingContent() {
   };
 
   const handleSelectCustomer = (customer: CustomerProfile) => {
-    setSelectedCustomer(customer);
-    setGuestInfo(customer.name, customer.phone);
+    setCustomerDraft(current => ({
+      customer,
+      address: current?.customer.id === customer.id ? current.address : null,
+    }));
     toast.success(isAr ? `تم اختيار العميل (${customer.name})` : `Selected ${customer.name}`);
   };
 
   const handleClearCustomer = () => {
-    setSelectedCustomer(null);
-    setGuestInfo('', '');
+    setCustomerDraft(null);
   };
 
   const handleExecuteBooking = async () => {
@@ -189,7 +170,7 @@ function AdminNewBookingContent() {
       ? [{ service: selectedService, selectedPackage, selectedAddons }]
       : [];
 
-    if (allItems.length === 0 || !selectedAddress) {
+    if (allItems.length === 0 || selectedAddress?.customerId !== selectedCustomer.id) {
       toast.error(isAr ? 'يرجى تحديد الخدمات وعنوان تقديم الخدمة' : 'Please select services and address');
       return;
     }
@@ -199,8 +180,8 @@ function AdminNewBookingContent() {
 
     setIsSubmitting(true);
     try {
-      const rawName = (selectedCustomer.name || guestName || (selectedAddress as any)?.customerName || '').trim();
-      const rawPhone = (selectedCustomer.phone || guestPhone || selectedAddress?.customerPhone || '').trim();
+      const rawName = selectedCustomer.name.trim();
+      const rawPhone = selectedCustomer.phone.trim();
 
       const servicesPayload = allItems.map((item) => ({
         serviceId: item.service.id,
@@ -216,7 +197,7 @@ function AdminNewBookingContent() {
         category: primaryService.category || category,
         date: selectedDate,
         time: selectedTime,
-        address: selectedAddress,
+        address: { ...selectedAddress, addressId: selectedAddress.id },
         notes: notes || undefined,
         promoCode: promoCode || undefined,
         guestName: rawName || undefined,
@@ -296,7 +277,7 @@ function AdminNewBookingContent() {
             onClick={() => {
               if (window.confirm('هل تريد إلغاء وإعادة تعيين خطوات الحجز الحالية؟')) {
                 resetBooking();
-                setSelectedCustomer(null);
+                setCustomerDraft(null);
                 setStep(1);
               }
             }}
@@ -397,8 +378,18 @@ function AdminNewBookingContent() {
         )}
         {currentStep === 2 && <StepService />}
         {currentStep === 3 && <StepDateTime />}
-        {currentStep === 4 && <StepAddress isAdminContext={true} targetCustomer={selectedCustomer} />}
-        {currentStep === 5 && <StepReview />}
+        {currentStep === 4 && selectedCustomer && (
+          <StepAddress key={selectedCustomer.id} adminBooking={{
+            customer: selectedCustomer,
+            address: selectedAddress,
+            onAddressChange: address => setCustomerDraft(current =>
+              current?.customer.id === selectedCustomer.id && (!address || address.customerId === selectedCustomer.id)
+                ? { ...current, address }
+                : current
+            ),
+          }} />
+        )}
+        {currentStep === 5 && selectedCustomer && <StepReview adminBooking={{ customer: selectedCustomer, address: selectedAddress }} />}
       </div>
 
       {/* Sticky Bottom Action Navigation Bar */}

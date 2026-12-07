@@ -10,8 +10,10 @@ import {
   getBookingsReportController,
   getDashboardKPIsController,
   getSubscriptionsReportController,
+  createOperatingExpenseController,
 } from '../controllers/reportsController.js';
 import { authenticateAdmin, authorize } from '../middleware/adminAuthMiddleware.js';
+import { recordAuditLog } from '../middleware/auditMiddleware.js';
 
 const router = Router();
 
@@ -25,6 +27,8 @@ router.get('/areas', authenticateAdmin, authorize('reports', 'view'), getAreasRe
 router.get('/coupons', authenticateAdmin, authorize('reports', 'view'), getCouponsReportController);
 router.get('/bookings', authenticateAdmin, authorize('reports', 'view'), getBookingsReportController);
 router.get('/subscriptions', authenticateAdmin, authorize('reports', 'view'), getSubscriptionsReportController);
+router.post('/expenses', authenticateAdmin, authorize('reports', 'edit'),
+  recordAuditLog('create_operating_expense', 'reports', { entityType: 'operatingExpense' }), createOperatingExpenseController);
 
 // Dashboard / KPI summary (requires reports.view)
 router.get('/dashboard-kpis', authenticateAdmin, authorize('reports', 'view'), getDashboardKPIsController);

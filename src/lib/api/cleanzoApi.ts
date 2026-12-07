@@ -307,6 +307,8 @@ export const cleanzoApi = {
     editServices: <T = Order>(id: string, data: {
       services: Array<{ serviceId: string; packageId?: string; addonIds: string[] }>;
       removeCoupon?: boolean;
+      invoiceAdjustment?: { addition: number; discount: number; reason: string };
+      adjustmentOnly?: boolean;
       preview?: boolean;
       updatedAt?: string;
     }, isAdmin = false) => apiRequest<T>(`/bookings/${isAdmin ? 'admin/' : ''}${encodeURIComponent(id)}/services`, {

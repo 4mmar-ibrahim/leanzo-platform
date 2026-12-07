@@ -130,6 +130,7 @@ export const PERMISSION_MODULES: PermissionModuleDef[] = [
     actions: [
       { id: 'view', token: 'reports.view', nameAr: 'عرض التقارير والتحليلات' },
       { id: 'export', token: 'reports.export', nameAr: 'تصدير التقارير (Excel/PDF)' },
+      { id: 'edit', token: 'reports.edit', nameAr: 'تسجيل المصاريف' },
     ],
   },
   {

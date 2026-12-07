@@ -806,6 +806,18 @@ export function generateOfficialInvoiceHtml(order: Order, companySettings?: any)
         `
             : ''
         }
+        ${Number(order.serviceFee) > 0 ? `<tr>
+          <td>رسوم الخدمة</td>
+          <td style="text-align: left;" dir="ltr">${Number(order.serviceFee)} ج.م</td>
+        </tr>` : ''}
+        ${Number(order.metadata?.invoiceAdjustment?.addition) > 0 ? `<tr>
+          <td>إضافة على الفاتورة</td>
+          <td style="text-align: left;" dir="ltr">+ ${Number(order.metadata?.invoiceAdjustment?.addition)} ج.م</td>
+        </tr>` : ''}
+        ${Number(order.metadata?.invoiceAdjustment?.discount) > 0 ? `<tr>
+          <td>خصم من الفاتورة</td>
+          <td style="text-align: left;" dir="ltr">− ${Number(order.metadata?.invoiceAdjustment?.discount)} ج.م</td>
+        </tr>` : ''}
         <tr class="grand-total">
           <td>إجمالي الفاتورة الصافي:</td>
           <td style="text-align: left;">${finalPrice} ج.م</td>

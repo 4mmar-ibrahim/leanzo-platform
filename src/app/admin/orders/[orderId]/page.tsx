@@ -43,6 +43,7 @@ import { findConflictingOrder, formatReservationSchedule } from '@/lib/bookingEn
 import { Button } from '@/components/ui/Button';
 import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import { EditBookingServices } from '@/components/orders/EditBookingServices';
+import { InvoiceAdjustmentLines } from '@/components/orders/InvoiceAdjustmentLines';
 import { RescheduleModal } from '@/components/orders/RescheduleModal';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -466,7 +467,7 @@ export default function AdminOrderDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           {canEditOrders && !['in_progress', 'completed', 'cancelled'].includes(order.status) && (
             <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setIsEditServicesOpen(true)}>
-              تعديل الخدمات
+              تعديل الطلب
             </Button>
           )}
           {/* Step 1: Pending -> تأكيد الطلب */}
@@ -824,6 +825,7 @@ export default function AdminOrderDetailPage() {
                 <span>رسوم الخدمة والمعدات المتنقلة</span>
                 <span className="font-semibold text-slate-900 dark:text-white">{order.serviceFee || 0} ج.م</span>
               </div>
+              <InvoiceAdjustmentLines order={order} />
               <div className="pt-3 flex justify-between text-sm font-black text-slate-900 dark:text-white">
                 <span>المبلغ النهائي المستحق</span>
                 <span className="text-sky-600 dark:text-sky-400">{order.finalPrice} ج.م</span>

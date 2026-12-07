@@ -24,6 +24,7 @@ import {
 import { calculateBookingPrice, calculateMultiServiceBookingPrice } from '../services/bookingPriceService.js';
 import { CouponValidationError, redeemCouponAtomically } from '../services/couponService.js';
 import { generateOrderNumber } from '../utils/orderNumber.js';
+import { isMoney, readInvoiceAdjustment, toCents } from '../utils/bookingMoney.js';
 import { sendSuccess, sendError } from '../utils/responseHandler.js';
 import { AuthenticatedRequest } from '../middleware/authMiddleware.js';
 import { AuthenticatedAdminRequest } from '../middleware/adminAuthMiddleware.js';
@@ -365,16 +366,28 @@ function customerCanEditServices(booking: { status: string; metadata?: unknown; 
 
 export async function editBookingServices(req: AuthenticatedRequest & AuthenticatedAdminRequest, res: Response) {
   const id = String(req.params.id);
-  const { services, removeCoupon, preview, updatedAt } = req.body ?? {};
-  if (!Array.isArray(services) || services.length === 0 || services.some(item =>
+  const { services, removeCoupon, preview, updatedAt, invoiceAdjustment, adjustmentOnly } = req.body ?? {};
+  const admin = req.admin;
+  if ((invoiceAdjustment !== undefined || adjustmentOnly === true) && !admin) {
+    sendError(res, 'تعديل مبلغ الفاتورة متاح للإدارة فقط', 403);
+    return;
+  }
+  if (invoiceAdjustment !== undefined && (!isMoney(invoiceAdjustment?.addition) || !isMoney(invoiceAdjustment?.discount))) {
+    sendError(res, 'أدخل مبالغ صحيحة بالجنيه وبحد أقصى منزلتين عشريتين', 422);
+    return;
+  }
+  if (adjustmentOnly === true && (invoiceAdjustment === undefined || removeCoupon === true)) {
+    sendError(res, 'حدد مبالغ التعديل أو استخدم تعديل الخدمات والكوبون', 422);
+    return;
+  }
+  if (adjustmentOnly !== true && (!Array.isArray(services) || services.length === 0 || services.some(item =>
     !item || typeof item.serviceId !== 'string' || !item.serviceId.trim() ||
     (item.packageId !== undefined && typeof item.packageId !== 'string') ||
     (item.addonIds !== undefined && (!Array.isArray(item.addonIds) ||
-      item.addonIds.some((addon: unknown) => typeof addon !== 'string'))))) {
+      item.addonIds.some((addon: unknown) => typeof addon !== 'string')))))) {
     sendError(res, 'اختر خدمة واحدة على الأقل وتحقق من الباقات والإضافات', 422, 'INVALID_BOOKING_SERVICES');
     return;
   }
-  const admin = req.admin;
   if (admin?.role === 'technician' || admin?.userType === 'technician') {
     sendError(res, 'غير مصرح لك بتعديل خدمات الحجز', 403);
     return;
@@ -403,6 +416,57 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
         throw Object.assign(new Error('راجع طلب الإلغاء المعلق قبل تعديل الخدمات'), { statusCode: 409 });
       }
 
+      const metadata = (booking.metadata || {}) as Prisma.JsonObject;
+      const changeAt = new Date(Math.max(Date.now(), booking.updatedAt.getTime() + 1));
+      const previousAdjustment = readInvoiceAdjustment(metadata);
+      const adjustment = invoiceAdjustment === undefined ? previousAdjustment : {
+        addition: invoiceAdjustment.addition as number,
+        discount: invoiceAdjustment.discount as number,
+      };
+      const adjustmentChanged = previousAdjustment.addition !== adjustment.addition ||
+        previousAdjustment.discount !== adjustment.discount;
+      const reason = typeof invoiceAdjustment?.reason === 'string' ? invoiceAdjustment.reason.trim() : '';
+      if (preview !== true && adjustmentChanged && (!reason || reason.length > 250)) {
+        throw Object.assign(new Error('اكتب سبب تعديل الفاتورة بحد أقصى 250 حرفًا'), { statusCode: 422 });
+      }
+      const adjustedMetadata = {
+        ...metadata,
+        ...(invoiceAdjustment !== undefined ? { invoiceAdjustment: adjustment } : {}),
+        ...(admin ? { editedByAdminAt: changeAt.toISOString() } : {}),
+      };
+      function calculateInvoice(price: number, discount: number) {
+        const finalCents = toCents(price) + toCents(adjustment.addition) - toCents(adjustment.discount);
+        if (finalCents < 0) {
+          throw Object.assign(new Error('الخصم أكبر من قيمة الفاتورة بعد الإضافات'), { statusCode: 422 });
+        }
+        return {
+          finalPrice: finalCents / 100,
+          discount,
+          beforeDiscount: (toCents(price) + toCents(discount)) / 100,
+          invoiceAdjustment: adjustment,
+        };
+      }
+      const auditInvoice = (finalPrice: number) => {
+        if (!adjustmentChanged) return;
+        Object.assign(req, {
+          auditAction: 'adjust_booking_invoice',
+          auditBefore: { ...previousAdjustment, finalPrice: booking.finalPrice },
+          auditAfter: { ...adjustment, finalPrice, reason },
+        });
+      };
+      if (adjustmentOnly === true) {
+        const price = (toCents(booking.finalPrice) - toCents(previousAdjustment.addition) +
+          toCents(previousAdjustment.discount)) / 100;
+        const invoice = calculateInvoice(price, booking.discount ?? 0);
+        if (preview === true) return { preview: true, ...invoice };
+        const updated = await prisma.booking.update({
+          where: { id, updatedAt: booking.updatedAt },
+          data: { updatedAt: changeAt, metadata: adjustedMetadata, finalPrice: invoice.finalPrice, totalPrice: invoice.finalPrice },
+        });
+        auditInvoice(updated.finalPrice);
+        return updated;
+      }
+
       let pricing;
       try {
         pricing = await calculateMultiServiceBookingPrice(
@@ -425,6 +489,7 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
           });
         }
       }
+      const invoice = calculateInvoice(pricing.finalPrice, pricing.discount);
       const first = pricing.items[0];
       const categories = new Set(await Promise.all(pricing.items.map(item => mapCategoryCanonical(item.category))));
       const primary = await mapCategoryCanonical(first.category);
@@ -443,13 +508,11 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
         vehiclePlate: (booking.metadata as any)?.vehicleDetails?.plateNumber,
       });
       if (preview === true) {
-        return { preview: true, finalPrice: pricing.finalPrice, discount: pricing.discount,
+        return { preview: true, ...invoice,
           scheduledStart: timing.scheduledStart, scheduledEnd: timing.scheduledEnd,
           totalOccupiedMinutes: timing.totalOccupiedMinutes };
       }
 
-      const metadata = (booking.metadata || {}) as Prisma.JsonObject;
-      const changeAt = new Date(Math.max(Date.now(), booking.updatedAt.getTime() + 1));
       const title = pricing.items.map(item => item.title).join(' + ');
       const titleEn = pricing.items.map(item => item.titleEn || item.title).join(' + ');
 
@@ -485,8 +548,7 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
             services: pricing.items,
           } as unknown as Prisma.InputJsonValue,
           metadata: {
-            ...metadata, isMultiService: pricing.items.length > 1, serviceIds, services: pricing.items,
-            ...(admin ? { editedByAdminAt: changeAt.toISOString() } : {}),
+            ...adjustedMetadata, isMultiService: pricing.items.length > 1, serviceIds, services: pricing.items,
           } as unknown as Prisma.InputJsonValue,
           category,
           packageId: pricing.packageId || null,
@@ -499,14 +561,15 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
           travelTimeMinutes: pricing.travelTimeMinutes,
           duration: pricing.serviceDurationMinutes,
           basePrice: pricing.basePrice,
-          totalPrice: pricing.finalPrice,
+          totalPrice: invoice.finalPrice,
           discount: pricing.discount,
           serviceFee: pricing.serviceFee,
-          finalPrice: pricing.finalPrice,
+          finalPrice: invoice.finalPrice,
           promoCode: pricing.promoCode || null,
           couponSnapshot: pricing.couponSnapshot as Prisma.InputJsonValue ?? Prisma.DbNull,
         },
       });
+      auditInvoice(updated.finalPrice);
       if (admin && booking.customerId) {
         await Notification.create({
           target: 'customer', userId: booking.customerId, eventId: `order:services-edited:${id}:${changeAt.toISOString()}`,
@@ -595,15 +658,24 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
     }
 
     // 2. Resolve customer first
-    const customerId: any = req.user?._id;
-    const rawCustomerName = guestName ?? req.body.customerName ?? req.user?.name;
+    const adminId = (req as AuthenticatedAdminRequest).admin?._id;
+    const adminCustomerId = adminId && req.body.customerId;
+    const bookingCustomer = adminCustomerId
+      ? await User.findById(String(adminCustomerId))
+      : req.user;
+    if (adminCustomerId && !bookingCustomer) {
+      sendError(res, 'العميل غير موجود', 404, 'CUSTOMER_NOT_FOUND');
+      return;
+    }
+    const customerId = bookingCustomer?._id;
+    const rawCustomerName = guestName ?? req.body.customerName ?? bookingCustomer?.name;
     const nameVal = validateCustomerName(rawCustomerName, true);
     if (!nameVal.isValid) {
       sendError(res, nameVal.message || 'يرجى إدخال اسم العميل', 422, nameVal.code || 'NAME_REQUIRED');
       return;
     }
     const customerName = String(rawCustomerName).trim();
-    let customerPhone = req.user?.phone || guestPhone || req.body.customerPhone;
+    let customerPhone = bookingCustomer?.phone || guestPhone || req.body.customerPhone;
 
     if (!customerPhone) {
       sendError(res, 'يرجى إدخال رقم الهاتف لإتمام الحجز', 422, 'PHONE_REQUIRED');
@@ -629,7 +701,6 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
       sendError(res, 'مفتاح إعادة المحاولة غير صالح', 400, 'INVALID_IDEMPOTENCY_KEY');
       return;
     }
-    const adminId = (req as AuthenticatedAdminRequest).admin?._id;
     const bookingActor = adminId ? ['admin', String(adminId)]
       : req.user ? ['customer', String(req.user._id)] : ['guest', customerPhone];
     const idempotencyKey = rawKey && createHash('sha256')
@@ -969,16 +1040,16 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
     }
 
     // Automatically save customer address so it is permanently remembered for all subsequent orders
-    if (req.body.saveAddress !== false && (req.user || (req as any).admin)) {
+    if (!address.addressId && req.body.saveAddress !== false && (req.user || adminId)) {
       try {
         const existingAddr = await CustomerAddress.findOne({
-          $or: [
-            ...(customerId ? [{ customerId }] : []),
-            { customerPhone: customerPhone.trim() },
-          ],
+          ...(customerId ? { customerId } : { customerId: null, customerPhone: customerPhone.trim() }),
           governorateId: governorateDoc.id,
           cityId: cityDoc.id,
           area: finalArea,
+          building: finalBuilding || '',
+          floor: finalFloor || '',
+          apartment: finalApartment || '',
         });
 
         if (!existingAddr) {
@@ -1235,6 +1306,7 @@ export async function trackOrderPublic(req: AuthenticatedRequest, res: Response)
         cancellationRequest: booking.metadata?.cancellationRequest,
         confirmedOnce: booking.metadata?.confirmedOnce,
         editedByAdminAt: booking.metadata?.editedByAdminAt,
+        invoiceAdjustment: readInvoiceAdjustment(booking.metadata),
       },
       updatedAt: booking.updatedAt,
       promoCode: booking.promoCode,

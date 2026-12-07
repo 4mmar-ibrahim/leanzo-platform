@@ -93,12 +93,12 @@ export function AdminTopbar({ onOpenSearch, onOpenMobileMenu, onOpenQuickAction 
   };
 
   return (
-    <header className="h-16 px-4 lg:px-8 bg-white/95 dark:bg-[#072540]/95 backdrop-blur-md border-b border-[#DDE7EC] dark:border-[#133B61] text-[#162631] dark:text-[#F6F8FA] flex items-center justify-between sticky top-0 z-20 shadow-xs transition-colors duration-200 font-sans">
+    <header className="h-16 gap-2 px-2 sm:px-4 lg:px-8 bg-white/95 dark:bg-[#072540]/95 backdrop-blur-md border-b border-[#DDE7EC] dark:border-[#133B61] text-[#162631] dark:text-[#F6F8FA] flex items-center justify-between sticky top-0 z-20 shadow-xs transition-colors duration-200 font-sans">
       {/* Left: Mobile Toggle & Global Search */}
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 items-center gap-1 sm:gap-3">
         <button
           onClick={onOpenMobileMenu}
-          className="lg:hidden w-9 h-9 flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="lg:hidden w-9 h-9 shrink-0 flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           aria-label="القائمة الجانبية"
         >
           <Menu className="w-5 h-5" />
@@ -107,7 +107,8 @@ export function AdminTopbar({ onOpenSearch, onOpenMobileMenu, onOpenQuickAction 
         {/* Search Bar Trigger */}
         <button
           onClick={onOpenSearch}
-          className="flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#F6F8FA] dark:bg-[#041728] text-[#162631] dark:text-[#F6F8FA] hover:bg-[#EAF8FC] dark:hover:bg-[#061e35] text-xs font-medium border border-[#DDE7EC] dark:border-[#133B61] transition-colors w-48 sm:w-64 md:w-80 font-sans"
+          aria-label="بحث سريع"
+          className="flex min-w-9 items-center gap-2 px-2 py-1.5 rounded-xl bg-[#F6F8FA] dark:bg-[#041728] text-[#162631] dark:text-[#F6F8FA] hover:bg-[#EAF8FC] dark:hover:bg-[#061e35] text-xs font-medium border border-[#DDE7EC] dark:border-[#133B61] transition-colors w-48 sm:w-64 sm:px-3.5 md:w-80 font-sans"
         >
           <Search className="w-4 h-4 shrink-0 text-slate-400" />
           <span className="truncate">بحث سريع في الطلبات، العملاء، الخدمات...</span>
@@ -118,7 +119,7 @@ export function AdminTopbar({ onOpenSearch, onOpenMobileMenu, onOpenQuickAction 
       </div>
 
       {/* Right: Actions, RBAC Role Switcher, Theme Toggle, Notifications, Profile */}
-      <div className="flex items-center gap-2 sm:gap-3">
+      <div className="flex shrink-0 items-center gap-1 sm:gap-3">
         {/* Current User Role Badge */}
         <div
           className={cn(

@@ -101,6 +101,12 @@ export default function AdminCalendarPage() {
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
   const [currentDate, setCurrentDate] = useState(getCairoToday);
   const [selectedBooking, setSelectedBooking] = useState<Order | null>(null);
+  const bookingDialogRef = useRef<HTMLDialogElement>(null);
+  const bookingDialogOpen = Boolean(selectedBooking);
+  useEffect(() => {
+    const dialog = bookingDialogRef.current;
+    if (bookingDialogOpen && dialog && !dialog.open) dialog.showModal();
+  }, [bookingDialogOpen]);
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const currentAdmin = useAdminStore((state) => state.currentAdmin);
   const canChangeStatus = hasPermission(currentAdmin, 'orders.status');
@@ -418,7 +424,7 @@ export default function AdminCalendarPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 max-w-full space-y-6">
       {/* Calendar Header Toolbar */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -895,7 +901,7 @@ export default function AdminCalendarPage() {
 
                     {!('subscriptionId' in o) && <AdminCreatedBadge createdVia={o.metadata?.createdVia} />}
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300 md:gap-4 md:text-xs">
-                      <span className="flex items-center gap-1">
+                      <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
                         <User className="w-3.5 h-3.5 text-slate-400" />
                         {o.customerName || 'عميل كلينزو'}
                       </span>
@@ -905,7 +911,7 @@ export default function AdminCalendarPage() {
                           {o.customerPhone}
                         </span>
                       )}
-                      <span className="flex items-center gap-1">
+                      <span className="flex min-w-0 items-center gap-1 wrap-anywhere">
                         <HardHat className="w-3.5 h-3.5 text-indigo-500" />
                         {o.technician?.name || 'فني غير محدد'}
                       </span>
@@ -941,26 +947,32 @@ export default function AdminCalendarPage() {
         onClose={() => setSelectedVisit(null)}
       />
       {selectedBooking && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in">
-          <div className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <CalendarIcon className="w-4 h-4 text-sky-500" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+        <dialog
+          ref={bookingDialogRef}
+          role="dialog"
+          aria-labelledby="calendar-booking-title"
+          onCancel={() => setSelectedBooking(null)}
+          className="fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-x-hidden overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/60 backdrop:backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+        >
+          <div className="min-w-0 space-y-4 p-4 sm:p-5">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div className="flex min-w-0 items-start gap-2">
+                <CalendarIcon className="mt-0.5 size-4 shrink-0 text-sky-500" />
+                <h3 id="calendar-booking-title" className="min-w-0 text-sm font-bold text-slate-900 dark:text-white">
                   تفاصيل موعد الحجز <bdi dir="ltr" className="inline-block break-all">#{selectedBooking.id}</bdi>
                 </h3>
               </div>
               <button
                 onClick={() => setSelectedBooking(null)}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-white text-xs font-bold"
+                className="min-h-11 min-w-11 shrink-0 text-slate-500 hover:text-slate-600 dark:hover:text-white text-xs font-bold"
               >
                 إغلاق ✕
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between">
-                <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/50">
+                <div className="min-w-0 wrap-anywhere">
                   <p className="font-bold text-slate-900 dark:text-white">
                     {selectedBooking.service?.title ||
                       (selectedBooking as any).serviceSnapshot?.title ||
@@ -968,7 +980,7 @@ export default function AdminCalendarPage() {
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
                     العميل: {selectedBooking.customerName || 'عميل كلينزو'}
-                    {selectedBooking.customerPhone ? ` (${selectedBooking.customerPhone})` : ''}
+                    {selectedBooking.customerPhone && <> <bdi dir="ltr">({selectedBooking.customerPhone})</bdi></>}
                   </p>
                 </div>
                 <span className="font-black text-sky-600 dark:text-sky-400 text-sm">
@@ -976,7 +988,7 @@ export default function AdminCalendarPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 text-slate-600 dark:text-slate-300">
+              <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 text-slate-600 dark:text-slate-300">
                 <div className="flex items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/30">
                   <Clock className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                   <span>
@@ -1052,7 +1064,7 @@ export default function AdminCalendarPage() {
               </div>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
     </div>
   );

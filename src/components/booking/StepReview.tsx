@@ -28,8 +28,11 @@ import { formatTimeTo12Hour } from '@/lib/timeUtils';
 import { toast } from 'sonner';
 import { resolveCategoryInfo } from '@/lib/services/categoryUtils';
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
+import type { Address, CustomerProfile } from '@/types';
 
-export function StepReview() {
+export function StepReview({ adminBooking }: {
+  adminBooking?: { customer: CustomerProfile; address: Address | null };
+} = {}) {
   const { t, locale } = useLocaleStore();
   const {
     selectedServices,
@@ -39,7 +42,7 @@ export function StepReview() {
     category,
     selectedDate,
     selectedTime,
-    selectedAddress,
+    selectedAddress: customerAddress,
     notes,
     setNotes,
     promoCode,
@@ -53,12 +56,15 @@ export function StepReview() {
     getDiscountAmount,
     getServiceFee,
     getFinalPrice,
-    guestName,
-    guestPhone,
+    guestName: publicGuestName,
+    guestPhone: publicGuestPhone,
     getItemizedPricing,
     getItemizedServicesList,
   } = useBookingStore();
-  const user = useAuthStore((s) => s.user);
+  const selectedAddress = adminBooking ? adminBooking.address : customerAddress;
+  const guestName = adminBooking ? adminBooking.customer.name : publicGuestName;
+  const guestPhone = adminBooking ? adminBooking.customer.phone : publicGuestPhone;
+  const user = useAuthStore((s) => adminBooking ? null : s.user);
   const categories = useServiceStore((s) => s.categories);
   const isAr = locale === 'ar';
 

@@ -165,8 +165,12 @@ export function AdminStepCustomerSelect({
       });
 
       const createdCust = (res as any)?.customer || res;
+      const customerId = createdCust?.id || createdCust?._id;
+      if (!customerId) {
+        throw new Error(isAr ? 'تعذر تأكيد تسجيل العميل. حدّث القائمة وحاول اختياره منها.' : 'Could not confirm customer creation. Refresh and select the customer from the list.');
+      }
       const newCustomerObj: CustomerProfile = {
-        id: String(createdCust?.id || createdCust?._id || `usr-${Date.now()}`),
+        id: String(customerId),
         name: createdCust?.name || newName.trim(),
         phone: createdCust?.phone || newPhone.trim(),
         email: createdCust?.email || (newEmail.trim() ? newEmail.trim() : undefined),

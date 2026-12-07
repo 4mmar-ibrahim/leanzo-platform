@@ -439,6 +439,19 @@ model Review {
 }
 
 // 13. Audit Log Model
+model OperatingExpense {
+  id          String   @id @default(uuid())
+  date        String
+  amountCents Int
+  category    String
+  note        String?
+  createdById String
+  createdAt   DateTime @default(now())
+
+  @@index([date])
+  @@map("operating_expenses")
+}
+
 model AuditLog {
   id          String   @id @default(uuid())
   actorId     String?  @default("system")

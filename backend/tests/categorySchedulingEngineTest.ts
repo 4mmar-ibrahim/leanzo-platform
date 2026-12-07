@@ -519,10 +519,11 @@ async function runCategorySchedulingEngineTests() {
       data: { name: 'عميل حجز إداري', phone: '01544445556', password: randomUUID() },
     });
     try {
-      const createForCustomer = async (time: string) => {
+      const createForCustomer = async (time: string, addressId?: string) => {
         const result = await request('/admin/create', {
           ...bookingPayload, date: regressionDate, serviceId: carPolish.id,
           time, customerId: customer.id, guestName: customer.name, guestPhone: customer.phone,
+          saveAddress: true, address: { ...bookingPayload.address, addressId },
         }, adminHeaders);
         if (result.status === 201) bookingIds.push(result.json.data.id);
         return result;
@@ -530,10 +531,116 @@ async function runCategorySchedulingEngineTests() {
       const previous = await createForCustomer('12:00');
       assert(previous.status === 201 && previous.json.data.scheduledEnd === '12:45',
         'Admin books a 45-minute service ending at 12:45 for a customer');
+      const addressUrl = `${baseUrl}/api/addresses/admin/customers/${customer.id}`;
+      const savedAddressesResponse = await fetch(addressUrl, { headers: adminHeaders });
+      const saved = (await savedAddressesResponse.json() as any).data?.[0];
+      assert(savedAddressesResponse.ok && saved?.customerId === customer.id && saved.isDefault,
+        'The first admin booking saves a reusable default address for the customer');
+      assert((await fetch(addressUrl)).status === 401, 'The admin address list requires admin authentication');
       assert((await createForCustomer('12:44')).status === 409, 'Admin cannot overlap a booking by one minute');
-      const adjacent = await createForCustomer('12:45 – 13:30');
+      const adjacent = await createForCustomer('12:45 – 13:30', saved.id);
       assert(adjacent.status === 201 && adjacent.json.data.scheduledEnd === '13:30',
         'Admin can book 12:45–13:30 exactly at the previous booking end');
+      assert(adjacent.json.data.address.addressId === saved.id &&
+        await prisma.customerAddress.count({ where: { customerId: customer.id } }) === 1,
+        'The following booking reuses the saved address without duplicating it');
+      const edited = await fetch(`${addressUrl}/${saved.id}`, {
+        method: 'PATCH',
+        headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ landmark: 'علامة مميزة جديدة' }),
+      });
+      assert(edited.ok && (await edited.json() as any).data.landmark === 'علامة مميزة جديدة',
+        'Admin can edit a saved address from the same customer address book');
+      const added = await fetch(addressUrl, {
+        method: 'POST',
+        headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...bookingPayload.address, area: 'شارع اختبار آخر' }),
+      });
+      assert(added.status === 201 && await prisma.customerAddress.count({ where: { customerId: customer.id } }) === 2,
+        'Admin can add an alternative address while keeping the first address');
+      const secondCustomer = await prisma.user.create({
+        data: { name: 'عميل اختبار آخر', phone: '01244445556', password: randomUUID() },
+      });
+      try {
+        const secondAddressUrl = `${baseUrl}/api/addresses/admin/customers/${secondCustomer.id}`;
+        const listAddresses = async (url: string) => {
+          const response = await fetch(url, { headers: adminHeaders });
+          assert(response.ok, 'Admin can load the selected customer address book');
+          return (await response.json() as any).data;
+        };
+        assert((await listAddresses(secondAddressUrl)).length === 0,
+          'A new customer starts without any of the previous customer addresses');
+        const anotherAddress = await fetch(secondAddressUrl, {
+          method: 'POST',
+          headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...bookingPayload.address, area: 'عنوان العميل الثاني' }),
+        });
+        assert(anotherAddress.status === 201, 'Admin can save the second customer address');
+        const secondAddresses = await listAddresses(secondAddressUrl);
+        const firstAddresses = await listAddresses(addressUrl);
+        assert(secondAddresses.length === 1 && secondAddresses[0].customerId === secondCustomer.id &&
+          firstAddresses.length === 2 && firstAddresses.every((address: any) => address.customerId === customer.id),
+          'Switching customers keeps both address books independent');
+      } finally {
+        await prisma.customerAddress.deleteMany({ where: { customerId: secondCustomer.id } });
+        await prisma.user.delete({ where: { id: secondCustomer.id } });
+      }
+
+      const invoicePath = `/admin/${previous.json.data.id}/services`;
+      const editInvoice = (data: object) => request(invoicePath, data, adminHeaders, 'PATCH');
+      const newAdjustment = { addition: 25.5, discount: 10.25, reason: 'اختبار تعديل الفاتورة' };
+      const expected = Math.round((previous.json.data.finalPrice + 15.25) * 100) / 100;
+      const quote = await editInvoice({ adjustmentOnly: true, invoiceAdjustment: newAdjustment, preview: true });
+      assert(quote.status === 200 && quote.json.data.finalPrice === expected,
+        'Invoice preview applies additions and deductions in exact cents');
+      assert((await editInvoice({ adjustmentOnly: true, invoiceAdjustment: { ...newAdjustment, discount: 999999 } })).status === 422,
+        'The server rejects a negative invoice total');
+      assert((await editInvoice({ adjustmentOnly: true, invoiceAdjustment: { ...newAdjustment, reason: '' } })).status === 422,
+        'An invoice adjustment requires an audit reason');
+      const editedInvoice = await editInvoice({ adjustmentOnly: true, invoiceAdjustment: newAdjustment, updatedAt: previous.json.data.updatedAt });
+      assert(editedInvoice.status === 200 && editedInvoice.json.data.finalPrice === expected &&
+        editedInvoice.json.data.scheduledEnd === previous.json.data.scheduledEnd,
+        'Saving an invoice adjustment changes the total and retains the appointment');
+      assert((await editInvoice({ adjustmentOnly: true, invoiceAdjustment: newAdjustment, updatedAt: previous.json.data.updatedAt })).status === 409,
+        'Stale invoice edits are rejected');
+      const customerInvoice = await request(`/${previous.json.data.id}/services`, {
+        adjustmentOnly: true, invoiceAdjustment: newAdjustment,
+      }, { Authorization: `Bearer ${generateCustomerToken({ id: customer.id, phone: customer.phone })}` }, 'PATCH');
+      assert(customerInvoice.status === 403, 'Customers cannot submit invoice adjustments');
+
+      const reportUrl = `${baseUrl}/api/reports/kpis?period=custom&startDate=${regressionDate}&endDate=${regressionDate}`;
+      const readFinancials = async () => (await (await fetch(reportUrl, { headers: adminHeaders })).json() as any).data.invoiceFinancials;
+      const expenseUrl = `${baseUrl}/api/reports/expenses`;
+      const expense = { id: randomUUID(), amount: 200, date: regressionDate, category: 'عمولة اختبار' };
+      const postExpense = (body: typeof expense, headers = adminHeaders) => fetch(expenseUrl, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+      });
+      const baseFinancials = await readFinancials();
+      try {
+        assert((await postExpense(expense, { Authorization: '' })).status === 401, 'An unauthenticated caller cannot record an expense');
+        assert((await postExpense(expense)).status === 201 && (await postExpense(expense)).status === 201,
+          'Submitting the same expense twice is safe to retry');
+        const otherExpense = { ...expense, id: randomUUID(), date: testDate };
+        assert((await postExpense(otherExpense)).status === 201, 'An expense can be recorded on a different date');
+        try {
+          const pendingFinancials = await readFinancials();
+          assert(pendingFinancials.recognizedRevenue === baseFinancials.recognizedRevenue &&
+            pendingFinancials.expenses === baseFinancials.expenses + 200,
+            'Pending orders contribute no revenue and expenses follow the report date');
+          await prisma.booking.update({ where: { id: previous.json.data.id }, data: { status: 'completed' } });
+          const completedFinancials = await readFinancials();
+          assert(completedFinancials.recognizedRevenue === baseFinancials.recognizedRevenue + expected &&
+            completedFinancials.manualDiscounts === baseFinancials.manualDiscounts + 10.25 &&
+            completedFinancials.additions === baseFinancials.additions + 25.5 &&
+            completedFinancials.netAfterExpenses === baseFinancials.netAfterExpenses + expected - 200,
+            'Completed invoices and expenses reconcile without deducting the invoice adjustment twice');
+        } finally {
+          await prisma.operatingExpense.deleteMany({ where: { id: otherExpense.id } });
+        }
+      } finally {
+        await prisma.operatingExpense.deleteMany({ where: { id: expense.id } });
+        await prisma.booking.update({ where: { id: previous.json.data.id }, data: { status: previous.json.data.status } });
+      }
 
       const enabled = await settingsRequest('admin', {
         ...originalBreak, enableBreak: true, breakStart: '14:00', breakEnd: '15:00',
@@ -565,6 +672,7 @@ async function runCategorySchedulingEngineTests() {
         breakEnd: originalBreak.breakEnd ?? null,
       });
       await prisma.booking.deleteMany({ where: { id: { in: bookingIds } } });
+      await prisma.customerAddress.deleteMany({ where: { customerId: customer.id } });
       await prisma.user.delete({ where: { id: customer.id } });
     }
 
@@ -895,11 +1003,13 @@ async function runCategorySchedulingEngineTests() {
         'Customers must contact admin to edit a confirmed booking');
       const adminEdit = await request(`/admin${editablePath}`, {
         services: [{ serviceId: homeClean.id }], removeCoupon: true,
+        invoiceAdjustment: { addition: 25, discount: 10, reason: 'تعديل الخدمة والفاتورة معًا' },
       }, adminHeaders, 'PATCH');
       assert(adminEdit.status === 200 && adminEdit.json.data.status === 'confirmed' &&
         adminEdit.json.data.metadata.editedByAdminAt && adminEdit.json.data.category === 'home' &&
-        adminEdit.json.data.serviceSnapshot.services.length === 1,
-        'Admin can remove a service from a confirmed booking and a persistent edited marker is set');
+        adminEdit.json.data.serviceSnapshot.services.length === 1 &&
+        adminEdit.json.data.finalPrice === adminEdit.json.data.serviceSnapshot.price + 15,
+        'Admin can change services and the invoice together on a confirmed booking');
       assert(await prisma.couponUsage.count({ where: { orderId: editableId, couponId: editCoupon.id } }) === 0,
         'Explicit coupon removal releases its redemption atomically');
       const staleEdit = await request(`/admin${editablePath}`, {

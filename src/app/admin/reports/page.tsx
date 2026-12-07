@@ -30,6 +30,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
+import { apiPost } from '@/lib/api';
 import { ClearStatsButton } from '@/components/admin/ClearStatsButton';
 import { useAdminStore } from '@/store/useAdminStore';
 import { hasPermission } from '@/lib/permissions';
@@ -50,9 +51,27 @@ type ReportTab =
   | 'bookings'
   | 'subscriptions';
 
+const financialMetrics = [
+  ['beforeDiscount', 'إجمالي الفواتير قبل الخصم'],
+  ['additions', 'الإضافات اليدوية (ضمن الإجمالي)'],
+  ['manualDiscounts', 'الخصومات اليدوية'],
+  ['invoiceDiscounts', 'إجمالي خصومات الفواتير'],
+  ['recognizedRevenue', 'الإيراد المحقق'],
+  ['expenses', 'المصاريف'],
+  ['netAfterExpenses', 'الصافي بعد المصاريف'],
+] as const;
+type FinancialSummary = Record<(typeof financialMetrics)[number][0], number>;
+type ExpenseDraft = { id: string; date: string; amount: string; category: string; note: string };
+const formatMoney = (value: number) => value.toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+
 export default function AdminReportsPage() {
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
   const canViewReports = hasPermission(currentAdmin, 'reports.view');
+  const canRecordExpense = hasPermission(currentAdmin, 'reports.edit');
+  const [financials, setFinancials] = useState<FinancialSummary | null>(null);
+  const [expenseDraft, setExpenseDraft] = useState<ExpenseDraft | null>(null);
+  const [savingExpense, setSavingExpense] = useState(false);
+  const [expenseVersion, setExpenseVersion] = useState(0);
 
   const [activeTab, setActiveTab] = useState<ReportTab>('orders');
   const [period, setPeriod] = useState<string>('this_month');
@@ -75,38 +94,25 @@ export default function AdminReportsPage() {
         ...(period === 'custom' && endDate ? { endDate } : {}),
       };
 
-      let res: any;
-      switch (activeTab) {
-        case 'customers':
-          res = await cleanzoApi.admin.reports.getCustomers(params);
-          break;
-        case 'orders':
-          res = await cleanzoApi.admin.reports.getOrders(params);
-          break;
-        case 'revenue':
-          res = await cleanzoApi.admin.reports.getRevenue(params);
-          break;
-        case 'services':
-          res = await cleanzoApi.admin.reports.getServices(params);
-          break;
-        case 'areas':
-          res = await cleanzoApi.admin.reports.getAreas(params);
-          break;
-        case 'coupons':
-          res = await cleanzoApi.admin.reports.getCoupons(params);
-          break;
-        case 'bookings':
-          res = await cleanzoApi.admin.reports.getBookings(params);
-          break;
-        case 'subscriptions':
-          res = await cleanzoApi.admin.reports.getSubscriptions(params);
-          break;
-        default:
-          res = await cleanzoApi.admin.reports.getOverview(params);
-          break;
-      }
+      const loadTab = () => {
+        switch (activeTab) {
+          case 'customers': return cleanzoApi.admin.reports.getCustomers(params);
+          case 'orders': return cleanzoApi.admin.reports.getOrders(params);
+          case 'revenue': return cleanzoApi.admin.reports.getRevenue(params);
+          case 'services': return cleanzoApi.admin.reports.getServices(params);
+          case 'areas': return cleanzoApi.admin.reports.getAreas(params);
+          case 'coupons': return cleanzoApi.admin.reports.getCoupons(params);
+          case 'bookings': return cleanzoApi.admin.reports.getBookings(params);
+          case 'subscriptions': return cleanzoApi.admin.reports.getSubscriptions(params);
+        }
+      };
+      const [tabResult, financialResult] = await Promise.allSettled([
+        loadTab(), cleanzoApi.admin.getDashboardKPIs(period, params.startDate, params.endDate),
+      ]);
       if (version !== requestVersion.current) return;
-      setReportData(res ?? null);
+      setFinancials(financialResult.status === 'fulfilled' ? financialResult.value?.invoiceFinancials ?? null : null);
+      if (tabResult.status === 'rejected') throw tabResult.reason;
+      setReportData(tabResult.value ?? null);
     } catch {
       if (version !== requestVersion.current) return;
       setReportData(null);
@@ -116,9 +122,25 @@ export default function AdminReportsPage() {
     }
   }, [activeTab, period, startDate, endDate, canViewReports]);
 
+  async function saveExpense(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!expenseDraft || savingExpense) return;
+    setSavingExpense(true);
+    try {
+      await apiPost('/reports/expenses', { ...expenseDraft, amount: Number(expenseDraft.amount) }, { isAdmin: true });
+      setExpenseDraft(null);
+      toast.success('تم تسجيل المصروف');
+      setExpenseVersion(version => version + 1);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'تعذر تسجيل المصروف');
+    } finally {
+      setSavingExpense(false);
+    }
+  }
+
   useEffect(() => {
     fetchReport();
-  }, [fetchReport]);
+  }, [fetchReport, expenseVersion]);
 
   useEffect(() => {
     const handleRefresh = () => fetchReport();
@@ -290,6 +312,12 @@ export default function AdminReportsPage() {
             value: `${sum.cashbackGenerated || 0} / ${sum.cashbackUsed || 0} ج.م`,
           },
         ];
+      }
+
+      if (activeTab === 'revenue' && financials) {
+        summaryCards.push(...financialMetrics.map(([key, label]) => ({
+          label, value: `${formatMoney(financials[key])} ج.م`,
+        })));
       }
 
       const periodLabels: Record<string, string> = {
@@ -493,6 +521,65 @@ export default function AdminReportsPage() {
           </span>
         </div>
       </div>
+
+      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 dark:border-[#133B61] dark:bg-[#082845]" aria-labelledby="invoice-financials">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 id="invoice-financials" className="font-black">الفواتير والمصاريف</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">الطلبات العادية المكتملة والمصاريف المسجّلة في الفترة المحددة</p>
+          </div>
+          {canRecordExpense && !expenseDraft && (
+            <button type="button" className="min-h-11 rounded-xl bg-[#0866C6] px-4 text-sm font-bold text-white"
+              onClick={() => setExpenseDraft({
+                id: window.crypto.randomUUID(), date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date()),
+                amount: '', category: '', note: '',
+              })}>تسجيل مصروف</button>
+          )}
+        </div>
+        {expenseDraft && (
+          <form onSubmit={saveExpense} className="space-y-3 rounded-xl border p-3">
+            <fieldset disabled={savingExpense} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="grid min-w-0 gap-1 text-xs font-bold">تاريخ المصروف
+                <input required type="date" dir="ltr" className="min-h-11 min-w-0 rounded-lg border bg-transparent px-2"
+                  value={expenseDraft.date} onChange={event => setExpenseDraft({ ...expenseDraft, date: event.target.value })} />
+              </label>
+              <label className="grid min-w-0 gap-1 text-xs font-bold">المبلغ (ج.م)
+                <input required type="number" inputMode="decimal" dir="ltr" min="0.01" max="1000000" step="0.01"
+                  className="min-h-11 min-w-0 rounded-lg border bg-transparent px-2" value={expenseDraft.amount}
+                  onChange={event => setExpenseDraft({ ...expenseDraft, amount: event.target.value })} />
+              </label>
+              <label className="grid min-w-0 gap-1 text-xs font-bold">التصنيف
+                <input required maxLength={80} placeholder="عمولة أو مواصلات" className="min-h-11 min-w-0 rounded-lg border bg-transparent px-2"
+                  value={expenseDraft.category} onChange={event => setExpenseDraft({ ...expenseDraft, category: event.target.value })} />
+              </label>
+              <label className="grid min-w-0 gap-1 text-xs font-bold">ملاحظة اختيارية
+                <input maxLength={250} className="min-h-11 min-w-0 rounded-lg border bg-transparent px-2"
+                  value={expenseDraft.note} onChange={event => setExpenseDraft({ ...expenseDraft, note: event.target.value })} />
+              </label>
+            </fieldset>
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" disabled={savingExpense} className="min-h-11 rounded-xl bg-[#0866C6] px-4 text-sm font-bold text-white disabled:opacity-50">
+                {savingExpense ? 'جاري الحفظ…' : 'حفظ المصروف'}
+              </button>
+              <button type="button" disabled={savingExpense} onClick={() => setExpenseDraft(null)} className="min-h-11 rounded-xl border px-4 text-sm font-bold">إلغاء</button>
+            </div>
+          </form>
+        )}
+        {isLoading ? (
+          <div role="status" aria-label="جاري تحميل الملخص المالي" className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+        ) : financials ? (
+          <dl className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {financialMetrics.map(([key, label]) => (
+              <div key={key} className="min-w-0 rounded-xl border p-3">
+                <dt className="text-xs text-slate-500 dark:text-slate-400">{label}</dt>
+                <dd className="mt-1 break-words text-base font-black"><bdi dir="ltr">{formatMoney(financials[key])} ج.م</bdi></dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p role="alert" className="text-sm">تعذر تحميل الملخص المالي. <button type="button" className="min-h-11 font-bold text-sky-600" onClick={fetchReport}>إعادة المحاولة</button></p>
+        )}
+      </section>
 
       {/* 7 Report Tabs */}
       <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-white dark:bg-[#082845] border border-slate-200/80 dark:border-[#133B61] text-xs font-semibold overflow-x-auto">

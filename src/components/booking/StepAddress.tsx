@@ -18,7 +18,7 @@ import {
   Check,
 } from 'lucide-react';
 import { useLocaleStore } from '@/store/useLocaleStore';
-import { useAddressStore } from '@/store/useAddressStore';
+import { deduplicateAddresses, useAddressStore } from '@/store/useAddressStore';
 import { useBookingStore } from '@/store/useBookingStore';
 import { useLocationStore } from '@/store/useLocationStore';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -27,7 +27,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Dialog } from '@/components/ui/Dialog';
-import { Address } from '@/types';
+import { Address, CustomerProfile } from '@/types';
+import { apiDelete, apiGet, apiPatch, apiPost } from '@/lib/api';
 import { toast } from 'sonner';
 import {
   validateEgyptianPhone,
@@ -37,14 +38,19 @@ import { validateCustomerName, sanitizeNameString } from '@/lib/validation/nameV
 import { autoTranslate } from '@/lib/i18n/autoTranslate';
 
 export interface StepAddressProps {
-  isAdminContext?: boolean;
-  targetCustomer?: any;
+  adminBooking?: {
+    customer: CustomerProfile;
+    address: Address | null;
+    onAddressChange: (address: Address | null) => void;
+  };
 }
 
-export function StepAddress({ isAdminContext = false, targetCustomer = null }: StepAddressProps = {}) {
+export function StepAddress({ adminBooking }: StepAddressProps = {}) {
+  const isAdminContext = Boolean(adminBooking);
+  const targetCustomer = adminBooking?.customer;
   const { t, locale } = useLocaleStore();
   const {
-    addresses,
+    addresses: customerAddresses,
     fetchAddresses,
     addAddress,
     updateAddress,
@@ -52,9 +58,22 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
     setDefaultAddress,
     clearAddresses,
   } = useAddressStore();
-  const { selectedAddress, setAddress, guestName, guestPhone, setGuestInfo, nextStep } = useBookingStore();
-  const user = useAuthStore((s) => s.user);
-  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const adminAddressPath = isAdminContext && targetCustomer?.id
+    ? `/addresses/admin/customers/${encodeURIComponent(targetCustomer.id)}`
+    : null;
+  const [adminAddresses, setAdminAddresses] = useState<Address[]>([]);
+  const [adminAddressesLoading, setAdminAddressesLoading] = useState(Boolean(adminAddressPath));
+  const [adminAddressesError, setAdminAddressesError] = useState(false);
+  const [addressReload, setAddressReload] = useState(0);
+  const addresses = isAdminContext ? adminAddresses : customerAddresses;
+  const booking = useBookingStore();
+  const selectedAddress = adminBooking ? adminBooking.address : booking.selectedAddress;
+  const setAddress = adminBooking ? adminBooking.onAddressChange : booking.setAddress;
+  const { setGuestInfo, nextStep } = booking;
+  const guestName = adminBooking ? targetCustomer?.name : booking.guestName;
+  const guestPhone = adminBooking ? targetCustomer?.phone : booking.guestPhone;
+  const user = useAuthStore((s) => isAdminContext ? null : s.user);
+  const isAuthenticated = useAuthStore((s) => !isAdminContext && s.isAuthenticated);
   const isAr = locale === 'ar';
 
   const hasSavedAddressesAccount = Boolean(
@@ -98,7 +117,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
 
   // Synchronize customer phone/name in admin context or authenticated session
   useEffect(() => {
-    if (isAdminContext && targetCustomer) {
+    if (targetCustomer) {
       if (targetCustomer.phone) setGuestPhoneInput(targetCustomer.phone);
       if (targetCustomer.name) {
         setGuestNameInput(targetCustomer.name);
@@ -114,6 +133,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
   }, [isAdminContext, targetCustomer, isAuthenticated, user]);
 
   const handleGuestNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isAdminContext) return;
     const val = e.target.value;
     setGuestNameInput(val);
     setGuestInfo(val, guestPhoneInput);
@@ -143,6 +163,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
   };
 
   const handleGuestPhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isAdminContext) return;
     const rawVal = e.target.value;
 
     if (/[^0-9]/.test(rawVal)) {
@@ -223,14 +244,31 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
   // Fetch active locations and customer addresses on mount
   useEffect(() => {
     fetchLocations(false);
-    if (isAdminContext && targetCustomer?.phone) {
-      fetchAddresses(targetCustomer.phone);
-    } else if (isAuthenticated && user?.phone) {
+    if (isAdminContext) return;
+    if (isAuthenticated && user?.phone) {
       fetchAddresses(user.phone);
     } else {
       clearAddresses();
     }
-  }, [fetchLocations, fetchAddresses, clearAddresses, isAuthenticated, user?.phone, isAdminContext, targetCustomer?.phone]);
+  }, [fetchLocations, fetchAddresses, clearAddresses, isAuthenticated, user?.phone, isAdminContext]);
+
+  useEffect(() => {
+    if (!adminAddressPath) return;
+    let active = true;
+    setAdminAddressesLoading(true);
+    setAdminAddressesError(false);
+    apiGet<Address[]>(adminAddressPath, { isAdmin: true })
+      .then(({ data }) => {
+        if (active) setAdminAddresses(deduplicateAddresses(data.filter(address => address.customerId === targetCustomer?.id).map(address => ({
+          ...address,
+          governorate: address.governorateNameSnapshot || address.governorate,
+          city: address.cityNameSnapshot || address.city,
+        }))));
+      })
+      .catch(() => { if (active) setAdminAddressesError(true); })
+      .finally(() => { if (active) setAdminAddressesLoading(false); });
+    return () => { active = false; };
+  }, [adminAddressPath, addressReload, targetCustomer?.id]);
 
   // Filter only active governorates from backend
   const activeGovernorates = useMemo(() => {
@@ -325,16 +363,17 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
 
   // Keep booking store guest info synchronized with selected address or authenticated user
   useEffect(() => {
+    if (isAdminContext) return;
     const currentName = guestNameInput || guestName || selectedAddress?.customerName || user?.name || '';
     const currentPhone = guestPhoneInput || guestPhone || selectedAddress?.customerPhone || user?.phone || '';
     if (currentName || currentPhone) {
       setGuestInfo(currentName, currentPhone);
     }
-  }, [guestNameInput, guestPhoneInput, guestName, guestPhone, selectedAddress, user, setGuestInfo]);
+  }, [guestNameInput, guestPhoneInput, guestName, guestPhone, selectedAddress, user, setGuestInfo, isAdminContext]);
 
   // Auto-sync draft address to booking store if user fills form without clicking inner submit button
   useEffect(() => {
-    if (addresses.length === 0 && area.trim() && currentGov && currentCity) {
+    if (!isAdminContext && addresses.length === 0 && area.trim() && currentGov && currentCity) {
       const activeName = (!isAuthenticated ? guestNameInput : (guestNameInput || user?.name || '')).trim();
       const activePhone = (!isAuthenticated ? guestPhoneInput : (guestPhoneInput || user?.phone || '')).trim();
 
@@ -375,6 +414,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
     }
   }, [
     addresses.length,
+    isAdminContext,
     area,
     currentGov,
     currentCity,
@@ -500,7 +540,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
         }
       }
 
-      if (effectivePhone || effectiveName) {
+      if (!isAdminContext && (effectivePhone || effectiveName)) {
         setGuestInfo(effectiveName, effectivePhone);
       }
 
@@ -523,7 +563,19 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
         customerPhone: effectivePhone || undefined,
       };
 
-      if (editingAddressId) {
+      if (isAdminContext) {
+        if (!adminAddressPath) throw new Error(isAr ? 'اختر عميلًا لحفظ العنوان' : 'Select a customer to save the address');
+        const { data } = editingAddressId
+          ? await apiPatch<Address>(`${adminAddressPath}/${encodeURIComponent(editingAddressId)}`, addressPayload, { isAdmin: true })
+          : await apiPost<Address>(adminAddressPath, addressPayload, { isAdmin: true });
+        if (data.customerId !== targetCustomer?.id || !data.id) {
+          throw new Error(isAr ? 'تعذر تأكيد حفظ العنوان لهذا العميل' : 'Could not confirm the address for this customer');
+        }
+        const savedAddress = { ...addressPayload, ...data };
+        setAdminAddresses(current => deduplicateAddresses([savedAddress, ...current.filter(address => address.id !== savedAddress.id)]));
+        setAddress(savedAddress);
+        toast.success(isAr ? 'تم حفظ عنوان العميل' : 'Customer address saved');
+      } else if (editingAddressId) {
         await updateAddress(editingAddressId, addressPayload);
         const updatedObj: Address = {
           ...addressPayload,
@@ -542,7 +594,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
 
       setIsEditingExisting(false);
       setIsModalOpen(false);
-      if (typeof nextStep === 'function') {
+      if (!isAdminContext) {
         nextStep();
       }
     } catch (err: any) {
@@ -555,12 +607,20 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (confirm(isAr ? 'هل أنت متأكد من حذف هذا العنوان؟' : 'Are you sure you want to delete this address?')) {
-      await deleteAddress(id);
+      try {
+        if (adminAddressPath) {
+          await apiDelete(`${adminAddressPath}/${encodeURIComponent(id)}`, { isAdmin: true });
+          setAdminAddresses(current => current.filter(address => address.id !== id));
+        } else {
+          await deleteAddress(id);
+        }
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : (isAr ? 'تعذر حذف العنوان' : 'Could not delete address'));
+        return;
+      }
       if (selectedAddress?.id === id || (selectedAddress as any)?._id === id) {
         const remaining = addresses.filter((a) => a.id !== id && (a as any)._id !== id);
-        if (remaining.length > 0) {
-          setAddress(remaining[0]);
-        }
+        setAddress(remaining.find(address => address.isDefault) || remaining[0] || null);
       }
       toast.success(isAr ? 'تم حذف العنوان' : 'Address deleted');
     }
@@ -568,7 +628,17 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
 
   const handleSetDefault = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    await setDefaultAddress(id);
+    try {
+      if (adminAddressPath) {
+        await apiPatch(`${adminAddressPath}/${encodeURIComponent(id)}/default`, undefined, { isAdmin: true });
+        setAdminAddresses(current => current.map(address => ({ ...address, isDefault: address.id === id })));
+      } else {
+        await setDefaultAddress(id);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : (isAr ? 'تعذر تعيين العنوان الافتراضي' : 'Could not set default address'));
+      return;
+    }
     toast.success(isAr ? 'تم تعيينه كعنوان افتراضي' : 'Set as default address');
   };
 
@@ -577,6 +647,19 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
   // If an address is already confirmed and we are not editing, display confirmed card.
   // Otherwise, show the embedded form.
   // -------------------------------------------------------------
+  if (isAdminContext && adminAddressesLoading) {
+    return <div role="status" className="h-24 animate-pulse rounded-2xl bg-muted" aria-label={isAr ? 'جارٍ تحميل العناوين' : 'Loading addresses'} />;
+  }
+  if (isAdminContext && adminAddressesError) {
+    return (
+      <div className="space-y-3" role="alert">
+        <p>{isAr ? 'تعذر تحميل عناوين العميل' : 'Could not load customer addresses'}</p>
+        <Button type="button" variant="outline" onClick={() => setAddressReload(value => value + 1)}>
+          {isAr ? 'إعادة المحاولة' : 'Retry'}
+        </Button>
+      </div>
+    );
+  }
   if (!showSavedAddressesList) {
     if (selectedAddress && selectedAddress.id && selectedAddress.id !== 'draft-address' && !isEditingExisting) {
       return (
@@ -1087,6 +1170,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
               }
               placeholder={isAr ? 'مثال: أحمد عبد الله' : 'e.g. Ahmed Abdallah'}
               value={guestNameInput}
+              readOnly={isAdminContext}
               onChange={handleGuestNameChange}
               onBlur={handleGuestNameBlur}
               error={nameError || undefined}
@@ -1111,6 +1195,7 @@ export function StepAddress({ isAdminContext = false, targetCustomer = null }: S
               dir="ltr"
               placeholder={isAr ? 'مثال: 01012345678' : '01012345678'}
               value={guestPhoneInput}
+              readOnly={isAdminContext}
               onChange={handleGuestPhoneChange}
               onBlur={handleGuestPhoneBlur}
               error={phoneError || undefined}

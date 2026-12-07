@@ -136,6 +136,7 @@ export interface Order {
   metadata?: {
     createdVia?: 'admin' | 'customer';
     editedByAdminAt?: string;
+    invoiceAdjustment?: { addition: number; discount: number };
     confirmedOnce?: boolean;
     cancellationRequest?: { status: 'pending' | 'approved' | 'closed'; requestedAt: string; reason?: string };
     [key: string]: unknown;

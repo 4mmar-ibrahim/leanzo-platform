@@ -8,6 +8,7 @@ import { CouponUsage } from '../models/CouponUsage.js';
 import { Technician } from '../models/Technician.js';
 import { parseTimeToMinutes } from '../utils/timeFormat.js';
 import { getCairoDateFromDate } from './availabilityService.js';
+import { readInvoiceAdjustment, toCents } from '../utils/bookingMoney.js';
 
 export type ReportPeriod =
   | 'today'
@@ -186,7 +187,7 @@ export function calculateGrowth(current: number, previous: number): number | nul
 
 function getCompletedFinancials<T extends Pick<IBooking, 'status' | 'finalPrice'>>(bookings: T[]) {
   const completed = bookings.filter((booking) => booking.status === 'completed');
-  const revenue = completed.reduce((sum, booking) => sum + (Number(booking.finalPrice) || 0), 0);
+  const revenue = completed.reduce((sum, booking) => sum + toCents(Number(booking.finalPrice) || 0), 0) / 100;
   return { completed, revenue, average: completed.length ? revenue / completed.length : null };
 }
 
@@ -545,7 +546,7 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
 
     if (b.status === 'completed') {
       completedRevenue += finalPrice;
-      totalDiscountsGiven += discount;
+      totalDiscountsGiven += toCents(discount) + toCents(readInvoiceAdjustment(b.metadata).discount);
 
       if (b.couponSnapshot?.actualDiscountAmount) {
         totalCouponDiscounts += Number(b.couponSnapshot.actualDiscountAmount) || 0;
@@ -598,7 +599,7 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
       completedRevenue,
       netRevenue,
       grossBookedRevenue,
-      totalDiscountsGiven,
+      totalDiscountsGiven: totalDiscountsGiven / 100,
       totalCouponDiscounts,
       completedOrdersCount: bookings.filter((b) => b.status === 'completed').length,
     },
@@ -1200,13 +1201,17 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
   const range = parseDateFilter(filter);
   const bookingQuery = buildBookingDateQuery(range);
 
-  const [totalCustomers, newCustomersInPeriod, bookings] = await Promise.all([
+  const [totalCustomers, newCustomersInPeriod, bookings, expenses] = await Promise.all([
     User.countDocuments({ isDeleted: { $ne: true } }),
     User.countDocuments({
       isDeleted: { $ne: true },
       createdAt: { $gte: range.start, $lte: range.end },
     }),
     Booking.find(bookingQuery).lean(),
+    prisma.operatingExpense.aggregate({
+      where: { date: { gte: range.startStr, lte: range.endStr } },
+      _sum: { amountCents: true },
+    }),
   ]);
 
   const totalOrders = bookings.length;
@@ -1216,6 +1221,15 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
   let inProgressOrders = 0;
   const { completed, revenue: completedRevenue, average: averageOrderValue } = getCompletedFinancials<IBooking>(bookings);
   const completedOrders = completed.length;
+  const totals = completed.reduce((sum, booking) => {
+    const adjustment = readInvoiceAdjustment(booking.metadata);
+    sum.standardDiscount += toCents(Number(booking.discount) || 0);
+    sum.manualDiscount += toCents(adjustment.discount);
+    sum.addition += toCents(adjustment.addition);
+    return sum;
+  }, { standardDiscount: 0, manualDiscount: 0, addition: 0 });
+  const revenueCents = toCents(completedRevenue);
+  const expenseCents = expenses._sum.amountCents ?? 0;
   let cancelledOrders = 0;
 
   const serviceCounts: Record<string, number> = {};
@@ -1301,6 +1315,15 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
     cancelledOrders,
     inProgressOrders: inProgressOrders + assignedOrders + confirmedOrders,
     totalRevenue: completedRevenue,
+    invoiceFinancials: {
+      beforeDiscount: (revenueCents + totals.standardDiscount + totals.manualDiscount) / 100,
+      additions: totals.addition / 100,
+      manualDiscounts: totals.manualDiscount / 100,
+      invoiceDiscounts: (totals.standardDiscount + totals.manualDiscount) / 100,
+      recognizedRevenue: completedRevenue,
+      expenses: expenseCents / 100,
+      netAfterExpenses: (revenueCents - expenseCents) / 100,
+    },
     averageOrderValue,
     hasEligibleOrders: completedOrders > 0,
     popularServiceName,
