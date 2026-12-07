@@ -695,6 +695,26 @@ async function runCategorySchedulingEngineTests() {
       assert(composite.scheduledEnd === '14:30', 'A mixed order can use the other category during the closure and start the restricted service at its end');
       await exceptionRequest(`/${block.rule.id}`, 'DELETE');
 
+      const nextDate = new Date(Date.parse(testDate) + 86400000).toISOString().slice(0, 10);
+      const outsideDate = new Date(Date.parse(testDate) + 2 * 86400000).toISOString().slice(0, 10);
+      const hasAfternoonSlot = async (date: string, serviceId: string) =>
+        (await getAvailableSlots(date, serviceId)).slots.some(slot => slot.start === '16:00');
+      const outsideBefore = await hasAfternoonSlot(outsideDate, tireWash.id);
+      const homeBefore = await hasAfternoonSlot(nextDate, homeClean.id);
+      assert(await hasAfternoonSlot(nextDate, tireWash.id), 'Second date is available before applying a range');
+      assert((await exceptionRequest('', 'POST', {
+        date: nextDate, endDate: testDate, scope: 'all', mode: 'closed',
+      })).status === 422, 'The server rejects a reversed date range');
+      const repeatedBlock = await createException({ endDate: nextDate, scope: 'car', mode: 'blocked', start: '15:30', end: '18:00' });
+      assert(repeatedBlock.rule.endDate === nextDate, 'The date range is stored as one exception');
+      assert(repeatedBlock.affected.some((row: any) => row.id === guestBooking.id), 'Range preview includes affected bookings');
+      assert(!(await hasAfternoonSlot(testDate, tireWash.id)) && !(await hasAfternoonSlot(nextDate, tireWash.id)),
+        'A category-specific block applies to both inclusive dates');
+      assert(await hasAfternoonSlot(outsideDate, tireWash.id) === outsideBefore &&
+        await hasAfternoonSlot(nextDate, homeClean.id) === homeBefore, 'Range does not affect dates outside the interval or other categories');
+      await exceptionRequest(`/${repeatedBlock.rule.id}`, 'DELETE');
+      assert(await hasAfternoonSlot(nextDate, tireWash.id), 'Deleting the range restores its otherwise available dates');
+
       const hours = await createException({ scope: 'all', mode: 'hours', start: '13:00', end: '19:00' });
       const reduced = await getAvailableSlots(testDate, homeClean.id);
       assert(reduced.slots.length > 0 && reduced.slots.every(slot => slot.start >= '13:00' && slot.end <= '19:00'),

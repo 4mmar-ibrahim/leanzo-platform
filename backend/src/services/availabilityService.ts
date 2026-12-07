@@ -1,5 +1,5 @@
 import { formatSingleTimeTo12Hour } from '../utils/timeFormat.js';
-import { getExceptionIntervals, readBookingExceptions, type BookingException } from './bookingExceptionService.js';
+import { getExceptionIntervals, isBookingExceptionOnDate, readBookingExceptions, type BookingException } from './bookingExceptionService.js';
 import { inDatabaseTransaction } from '../config/prisma.js';
 import { Booking, IBooking } from '../models/Booking.js';
 import { SubscriptionVisit } from '../models/SubscriptionVisit.js';
@@ -797,7 +797,7 @@ async function getExceptionWindows(
   rules: BookingException[], date: string, duration: number, category?: string,
   components?: ExceptionService[], serviceIds?: string[],
 ) {
-  const scopes = new Set(rules.filter(rule => rule.date === date).map(rule => rule.scope));
+  const scopes = new Set(rules.filter(rule => isBookingExceptionOnDate(rule, date)).map(rule => rule.scope));
   const global = getExceptionIntervals(rules, date, 'all');
   if (!scopes.has('car') && !scopes.has('home')) return { global, componentWindows: [] };
 

@@ -3,6 +3,7 @@ import prisma from '../config/prisma.js';
 export interface BookingException {
   id: string;
   date: string;
+  endDate?: string;
   scope: 'all' | 'car' | 'home';
   mode: 'closed' | 'blocked' | 'hours';
   start?: string;
@@ -22,8 +23,8 @@ export async function readBookingExceptions(): Promise<BookingException[]> {
 }
 
 export async function writeBookingExceptions(exceptions: BookingException[]): Promise<void> {
-  const booking = { exceptions: exceptions.map(({ id, date, scope, mode, start, end }) =>
-    ({ id, date, scope, mode, ...(start && end ? { start, end } : {}) })) };
+  const booking = { exceptions: exceptions.map(({ id, date, endDate, scope, mode, start, end }) =>
+    ({ id, date, scope, mode, ...(endDate ? { endDate } : {}), ...(start && end ? { start, end } : {}) })) };
   await prisma.systemSettings.upsert({
     where: { key: BOOKING_EXCEPTIONS_KEY },
     create: { key: BOOKING_EXCEPTIONS_KEY, booking },
@@ -45,8 +46,12 @@ export function exceptionIntervals(rule: BookingException): TimeInterval[] {
   return [{ start: 0, end: start }, { start: end, end: 1440 }].filter(interval => interval.end > interval.start);
 }
 
+export function isBookingExceptionOnDate(rule: BookingException, date: string): boolean {
+  return rule.date <= date && date <= (rule.endDate ?? rule.date);
+}
+
 export function getExceptionIntervals(
   rules: BookingException[], date: string, scope: string,
 ): TimeInterval[] {
-  return rules.filter(rule => rule.date === date && rule.scope === scope).flatMap(exceptionIntervals);
+  return rules.filter(rule => isBookingExceptionOnDate(rule, date) && rule.scope === scope).flatMap(exceptionIntervals);
 }

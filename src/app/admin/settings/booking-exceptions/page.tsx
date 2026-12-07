@@ -14,6 +14,7 @@ import { useAdminStore } from '@/store/useAdminStore';
 type Rule = {
   id: string;
   date: string;
+  endDate?: string;
   scope: 'all' | 'car' | 'home';
   mode: 'closed' | 'blocked' | 'hours';
   start?: string;
@@ -32,6 +33,11 @@ const field = 'grid min-w-0 gap-1.5 text-xs font-bold text-slate-700 dark:text-s
 const touch = 'min-h-11';
 const labelDate = new Intl.DateTimeFormat('ar-EG', { dateStyle: 'medium', timeZone: 'UTC' });
 
+function lastDayOfMonth(date: string) {
+  const [year, month] = date.split('-').map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
 function newRule(): Rule {
   return { id: '', date: new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date()), scope: 'all', mode: 'closed' };
 }
@@ -40,6 +46,9 @@ export default function BookingExceptionsPage() {
   const canEdit = useAdminStore(state => state.hasPermission('settings', 'edit'));
   const [rules, setRules] = useState<Rule[]>([]);
   const [draft, setDraft] = useState(newRule);
+  const today = newRule().date;
+  const savedStart = rules.find(rule => rule.id === draft.id)?.date;
+  const minStart = savedStart && savedStart < today ? savedStart : today;
   const [affected, setAffected] = useState<Affected[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [pendingAction, setPendingAction] = useState<'preview' | 'save' | 'delete' | null>(null);
@@ -94,7 +103,7 @@ export default function BookingExceptionsPage() {
   }
 
   async function remove(rule: Rule) {
-    if (working || !canEdit || !window.confirm(`حذف استثناء يوم ${rule.date}؟ ستُعاد الإتاحة حسب جدول العمل والاستثناءات الأخرى.`)) return;
+    if (working || !canEdit || !window.confirm(`حذف استثناء ${rule.endDate ? `من ${rule.date} إلى ${rule.endDate}` : `يوم ${rule.date}`}؟ ستُعاد الإتاحة حسب جدول العمل والاستثناءات الأخرى.`)) return;
     setPendingAction('delete');
     try {
       await apiDelete(`${endpoint}/${rule.id}`, auth);
@@ -119,7 +128,7 @@ export default function BookingExceptionsPage() {
         </Link>
         <h1 className="text-xl font-black text-slate-900 sm:text-2xl dark:text-white">استثناءات جدول الحجز</h1>
         <p className="max-w-2xl text-xs leading-relaxed text-slate-500 sm:text-sm dark:text-slate-400">
-          اقفل يوم أو فترة بتوقيت القاهرة. الحجوزات القائمة بتفضل محفوظة.
+          اختار يوم أو نطاق تواريخ لتطبيق نفس الاستثناء يوميًا بتوقيت القاهرة. الحجوزات القائمة بتفضل محفوظة.
         </p>
       </header>
 
@@ -141,9 +150,33 @@ export default function BookingExceptionsPage() {
 
         <div className="space-y-4 p-4 sm:p-5">
           <fieldset disabled={working} className="grid min-w-0 gap-4 sm:grid-cols-3">
-            <label className={field}>التاريخ
-              <input className={input} type="date" dir="ltr" min={newRule().date} value={draft.date} required onChange={event => change({ date: event.target.value })} />
+            <label className={field}>تطبيق الاستثناء
+              <select className={input} value={draft.endDate === undefined ? 'day' : 'range'}
+                onChange={event => change({ endDate: event.target.value === 'range' ? draft.date : undefined })}>
+                <option value="day">يوم واحد</option>
+                <option value="range">فترة من تاريخ إلى تاريخ</option>
+              </select>
             </label>
+            <label className={field}>{draft.endDate === undefined ? 'التاريخ' : 'من تاريخ'}
+              <input className={input} type="date" dir="ltr" min={minStart} value={draft.date} required
+                onChange={event => {
+                  const date = event.target.value;
+                  change({ date, ...(draft.endDate !== undefined && draft.endDate < date ? { endDate: date } : {}) });
+                }} />
+            </label>
+            {draft.endDate !== undefined && (
+              <div className={field}>
+                <label className={field}>إلى تاريخ
+                  <input className={input} type="date" dir="ltr" min={draft.date > today ? draft.date : today}
+                    value={draft.endDate} required onChange={event => change({ endDate: event.target.value })} />
+                </label>
+                <button type="button" disabled={!draft.date || lastDayOfMonth(draft.date) < today}
+                  className="min-h-11 justify-self-start rounded-lg px-2 font-bold text-sky-700 hover:bg-sky-500/10 disabled:opacity-50 dark:text-sky-400"
+                  onClick={() => change({ endDate: lastDayOfMonth(draft.date) })}>
+                  لحد آخر الشهر
+                </button>
+              </div>
+            )}
             <label className={field}>القسم
               <select className={input} value={draft.scope} onChange={event => change({ scope: event.target.value as Rule['scope'] })}>
                 {Object.entries(scopes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -250,7 +283,7 @@ export default function BookingExceptionsPage() {
               <li key={rule.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
                 <div className="min-w-0 space-y-1.5">
                   <time dateTime={rule.date} className="block text-sm font-bold text-slate-900 dark:text-white">
-                    {labelDate.format(new Date(`${rule.date}T00:00:00Z`))}
+                    {labelDate.format(new Date(`${rule.date}T00:00:00Z`))}{rule.endDate && (<> إلى {labelDate.format(new Date(`${rule.endDate}T00:00:00Z`))}</>)}
                   </time>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                     <span className="rounded-lg bg-sky-500/10 px-2 py-1 font-bold text-sky-700 dark:text-sky-300">{modes[rule.mode]}</span>
@@ -260,7 +293,7 @@ export default function BookingExceptionsPage() {
                 </div>
                 {canEdit && (
                   <div className="flex gap-2">
-                    <Button type="button" variant="outline" size="sm" className={touch} disabled={working || rule.date < newRule().date}
+                    <Button type="button" variant="outline" size="sm" className={touch} disabled={working || (rule.endDate ?? rule.date) < today}
                       onClick={() => { setDraft(rule); setAffected(null); document.getElementById('exception-form')?.scrollIntoView({ block: 'start' }); }}>
                       <Pencil className="size-3.5" aria-hidden="true" /> تعديل
                     </Button>

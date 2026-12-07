@@ -12,19 +12,22 @@ import {
 
 function parseRule(body: unknown): Omit<BookingException, 'id'> | null {
   if (!body || typeof body !== 'object') return null;
-  const { date, scope, mode, start, end } = body as Record<string, unknown>;
-  if (!isBookingDate(date) || date < getCairoDateFromDate(new Date())) return null;
+  const { date, endDate, scope, mode, start, end } = body as Record<string, unknown>;
+  if (!isBookingDate(date) || (endDate !== undefined && (!isBookingDate(endDate) || endDate < date))) return null;
+  const range = endDate && endDate !== date ? { date, endDate } : { date };
+  if ((range.endDate ?? range.date) < getCairoDateFromDate(new Date())) return null;
   if (scope !== 'all' && scope !== 'car' && scope !== 'home') return null;
-  if (mode === 'closed') return { date, scope, mode };
+  if (mode === 'closed') return { ...range, scope, mode };
   if (mode !== 'hours' && mode !== 'blocked') return null;
   const clock = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
   if (typeof start !== 'string' || typeof end !== 'string' || !clock.test(start) ||
       !(clock.test(end) || end === '24:00') || start >= end) return null;
-  return { date, scope, mode, start, end };
+  return { ...range, scope, mode, start, end };
 }
 
 async function affectedAppointments(rule: BookingException) {
-  const where = { date: rule.date, status: { notIn: ['cancelled', 'completed'] } };
+  const today = getCairoDateFromDate(new Date());
+  const where = { date: { gte: rule.date < today ? today : rule.date, lte: rule.endDate ?? rule.date }, status: { notIn: ['cancelled', 'completed'] } };
   const [bookings, visits, services] = await Promise.all([
     prisma.booking.findMany({ where }),
     prisma.subscriptionVisit.findMany({ where }),
@@ -43,7 +46,7 @@ async function affectedAppointments(rule: BookingException) {
       id: row.id, subscriptionId: row.subscriptionId, date: row.date,
       start: row.scheduledStart, end: row.scheduledEnd, status: row.status,
     }));
-  return affected.sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
+  return affected.sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
 }
 
 export async function listBookingExceptions(_req: Request, res: Response) {
@@ -78,7 +81,11 @@ export async function saveBookingException(req: Request, res: Response) {
   try {
     const result = await withBookingLock(SCHEDULE_LOCK, async () => {
       const existing = await readBookingExceptions();
-      if (id && !existing.some(rule => rule.id === id)) return null;
+      const previous = existing.find(rule => rule.id === id);
+      if (id && !previous) return null;
+      if (input.date < getCairoDateFromDate(new Date()) && input.date !== previous?.date) {
+        return { invalidStart: true } as const;
+      }
       const rule = { ...input, id: id || randomUUID() };
       const affected = await affectedAppointments(rule);
       await writeBookingExceptions([...existing.filter(item => item.id !== rule.id), rule]);
@@ -86,6 +93,10 @@ export async function saveBookingException(req: Request, res: Response) {
     });
     if (!result) {
       sendError(res, 'استثناء الحجز غير موجود', 404);
+      return;
+    }
+    if ('invalidStart' in result) {
+      sendError(res, 'بداية الاستثناء لازم تكون من اليوم أو بعده', 422);
       return;
     }
     sendSuccess(res, result, 'تم حفظ استثناء الحجز', id ? 200 : 201);

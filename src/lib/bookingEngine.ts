@@ -339,7 +339,7 @@ export function formatReservationSchedule(order?: {
 export function isExceptionClosedDay(
   date: string, settings?: Partial<BookingSettings>, categories: readonly (string | undefined)[] = [],
 ): boolean {
-  return Boolean(settings?.closedBookingDates?.some(rule => rule.date === date &&
+  return Boolean(settings?.closedBookingDates?.some(rule => rule.date <= date && date <= (rule.endDate ?? rule.date) &&
     (rule.scope === 'all' || categories.some(category => normalizeCategory(category) === rule.scope))));
 }
 

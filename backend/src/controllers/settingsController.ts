@@ -194,7 +194,7 @@ export async function getPublicSettings(req: Request, res: Response): Promise<vo
     const safeBooking = settings.booking ? { ...settings.booking } : {};
     const closedBookingDates = (await readBookingExceptions())
       .filter(rule => rule.mode === 'closed')
-      .map(({ date, scope }) => ({ date, scope }));
+      .map(({ date, endDate, scope }) => ({ date, ...(endDate ? { endDate } : {}), scope }));
 
     res.setHeader('Cache-Control', 'no-store');
     const authoritativeSocial = await getAuthoritativeSocial(settings.social);
