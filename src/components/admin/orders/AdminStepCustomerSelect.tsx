@@ -161,7 +161,6 @@ export function AdminStepCustomerSelect({
         name: newName.trim(),
         phone: newPhone.trim(),
         email: newEmail.trim() || undefined,
-        source: 'whatsapp',
       });
 
       const createdCust = (res as any)?.customer || res;
@@ -175,7 +174,8 @@ export function AdminStepCustomerSelect({
         phone: createdCust?.phone || newPhone.trim(),
         email: createdCust?.email || (newEmail.trim() ? newEmail.trim() : undefined),
         status: 'active',
-        source: 'whatsapp',
+        source: 'other',
+        createdVia: 'admin',
         totalSpent: 0,
         ordersCount: 0,
         completedOrdersCount: 0,

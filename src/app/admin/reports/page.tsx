@@ -32,6 +32,8 @@ import {
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { apiPost } from '@/lib/api';
 import { Dialog } from '@/components/ui/Dialog';
+import { CustomerAcquisition } from '@/components/admin/CustomerAcquisition';
+import { customerChannelLabels, customerRegistrationKey, customerRegistrationLabels } from '@/lib/customerOrigins';
 import { ClearStatsButton } from '@/components/admin/ClearStatsButton';
 import { useAdminStore } from '@/store/useAdminStore';
 import { hasPermission } from '@/lib/permissions';
@@ -92,10 +94,15 @@ export default function AdminReportsPage() {
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [registrationFilter, setRegistrationFilter] = useState('all');
 
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const requestVersion = useRef(0);
   const [reportData, setReportData] = useState<any>(null);
+  const visibleCustomers = (reportData?.customersList ?? []).filter((customer: any) =>
+    (registrationFilter === 'all' || customerRegistrationKey(customer.createdVia) === registrationFilter) &&
+    (!searchQuery || customer.name.includes(searchQuery) || customer.phone.includes(searchQuery))
+  );
 
   const fetchReport = useCallback(async () => {
     if (!canViewReports) return;
@@ -207,14 +214,16 @@ export default function AdminReportsPage() {
         ]);
       } else if (activeTab === 'customers') {
         reportTitle = 'تقرير قاعدة بيانات وسجلات العملاء';
-        tableHeaders = ['اسم العميل', 'رقم الهاتف', 'المحافظة والمدينة', 'عدد الطلبات', 'إجمالي الإنفاق', 'الحالة'];
-        tableRows = (reportData?.customersList || []).map((c: any) => [
+        tableHeaders = ['اسم العميل', 'رقم الهاتف', 'المحافظة والمدينة', 'عدد الطلبات', 'إجمالي الإنفاق', 'الحالة', 'طريقة إنشاء الحساب', 'القناة'];
+        tableRows = visibleCustomers.map((c: any) => [
           c.name || 'عميل',
           c.phone || '-',
-          `${c.governorate || ''} - ${c.city || ''}`,
+          [c.governorate, c.city, c.latestAddress?.area].filter(Boolean).join('، ') || 'غير مسجل',
           c.ordersCount || 0,
           `${(c.totalSpent || 0).toLocaleString()} ج.م`,
           c.status === 'active' ? 'نشط' : 'محظور',
+          customerRegistrationLabels[customerRegistrationKey(c.createdVia)],
+          customerChannelLabels[c.source] ?? customerChannelLabels.unknown,
         ]);
       } else if (activeTab === 'revenue') {
         reportTitle = 'تقرير الأداء المالي والإيرادات المحققة';
@@ -371,9 +380,9 @@ export default function AdminReportsPage() {
         csvContent += `"${o.id}","${o.customerName}","${o.customerPhone}","${o.serviceTitle}","${o.category === 'car' ? 'سيارات' : 'منازل'}","${o.date}","${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''}","${o.finalPrice}","${o.governorate}","${o.status}"\n`;
       });
     } else if (activeTab === 'customers' && reportData?.customersList) {
-      csvContent += 'اسم العميل,الهاتف,البريد الإلكتروني,المحافظة,المدينة,عدد الطلبات,إجمالي الإنفاق,الحالة\n';
-      reportData.customersList.forEach((c: any) => {
-        csvContent += `"${c.name}","${c.phone}","${c.email || ''}","${c.governorate}","${c.city}","${c.ordersCount}","${c.totalSpent}","${c.status}"\n`;
+      csvContent += 'اسم العميل,الهاتف,البريد الإلكتروني,المحافظة,المدينة,عدد الطلبات,إجمالي الإنفاق,الحالة,طريقة إنشاء الحساب,القناة\n';
+      visibleCustomers.forEach((c: any) => {
+        csvContent += `"${c.name}","${c.phone}","${c.email || ''}","${c.governorate}","${c.city}","${c.ordersCount}","${c.totalSpent}","${c.status}","${customerRegistrationLabels[customerRegistrationKey(c.createdVia)]}","${customerChannelLabels[c.source] ?? customerChannelLabels.unknown}"\n`;
       });
     } else if (activeTab === 'revenue' && reportData?.revenueByService) {
       csvContent += 'الخدمة,عدد الطلبات,الإيراد المحقق\n';
@@ -1144,6 +1153,16 @@ export default function AdminReportsPage() {
 
               {/* CUSTOMERS TABLE */}
               {activeTab === 'customers' && (
+                <div className="space-y-4">
+                <CustomerAcquisition data={reportData?.acquisition} />
+                <label className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                  طريقة إنشاء الحساب
+                  <select value={registrationFilter} onChange={event => setRegistrationFilter(event.target.value)}
+                    className="min-h-11 rounded-xl border bg-white px-3 dark:bg-slate-900">
+                    <option value="all">كل طرق التسجيل</option>
+                    {Object.entries(customerRegistrationLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
                 <table className="w-full text-right text-xs">
                   <thead>
                     <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400">
@@ -1153,18 +1172,16 @@ export default function AdminReportsPage() {
                       <th className="pb-3 px-3">عدد الطلبات</th>
                       <th className="pb-3 px-3">إجمالي الإنفاق</th>
                       <th className="pb-3 px-3">الحالة</th>
+                      <th className="pb-3 px-3">طريقة إنشاء الحساب</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(reportData?.customersList || [])
-                      .filter((c: any) =>
-                        searchQuery ? c.name.includes(searchQuery) || c.phone.includes(searchQuery) : true
-                      )
+                    {visibleCustomers
                       .map((c: any) => (
                         <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                           <td className="py-3 px-3 font-bold">{c.name}</td>
                           <td className="py-3 px-3 font-mono text-slate-500">{c.phone}</td>
-                          <td className="py-3 px-3">{c.governorate} / {c.city}</td>
+                          <td className="py-3 px-3">{[c.governorate, c.city, c.latestAddress?.area].filter(Boolean).join('، ') || 'غير مسجل'}</td>
                           <td className="py-3 px-3 font-bold">{c.ordersCount} طلب</td>
                           <td className="py-3 px-3 font-bold text-emerald-600 dark:text-emerald-400">
                             {(c.totalSpent || 0).toLocaleString()} ج.م
@@ -1174,15 +1191,17 @@ export default function AdminReportsPage() {
                               {c.status || 'نشط'}
                             </span>
                           </td>
+                          <td className="py-3 px-3">{customerRegistrationLabels[customerRegistrationKey(c.createdVia)]}</td>
                         </tr>
                       ))}
-                    {(!reportData?.customersList || reportData.customersList.length === 0) && (
+                    {visibleCustomers.length === 0 && (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-slate-400">لا يوجد عملاء مسجلون في الفترة المحددة.</td>
+                        <td colSpan={7} className="py-8 text-center text-slate-400">لا يوجد عملاء يطابقون الفلاتر الحالية.</td>
                       </tr>
                     )}
                   </tbody>
                 </table>
+                </div>
               )}
 
               {/* REVENUE TABLE */}

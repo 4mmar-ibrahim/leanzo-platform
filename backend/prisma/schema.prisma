@@ -22,6 +22,7 @@ model User {
   deletedBy      String?
   deletionReason String?
   source         String    @default("website")
+  acquisitionSource String?
   createdVia     String?
   addresses      Json      @default("[]") // Array of IAddress
   notes          Json      @default("[]") // Array of notes

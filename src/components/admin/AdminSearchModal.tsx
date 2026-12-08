@@ -14,7 +14,8 @@ import {
   ArrowLeft,
 } from 'lucide-react';
 import { useOrderStore } from '@/store/useOrderStore';
-import { useCustomerStore } from '@/store/useCustomerStore';
+import { cleanzoApi } from '@/lib/api/cleanzoApi';
+import type { CustomerProfile } from '@/types';
 import { useServiceStore } from '@/store/useServiceStore';
 import { useOfferStore } from '@/store/useOfferStore';
 import { useTechnicianStore } from '@/store/useTechnicianStore';
@@ -29,10 +30,10 @@ interface AdminSearchModalProps {
 export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
   const router = useRouter();
   const [query, setQuery] = useState('');
+  const [customerResult, setCustomerResult] = useState<{ query: string; customers: CustomerProfile[]; failed?: boolean } | null>(null);
 
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
   const orders = useOrderStore((s) => s.orders);
-  const customers = useCustomerStore((s) => s.customers);
   const services = useServiceStore((s) => s.services);
   const offers = useOfferStore((s) => s.offers);
   const technicians = useTechnicianStore((s) => s.technicians);
@@ -67,9 +68,23 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
     };
   }, [open]);
 
-  if (!open) return null;
-
   const trimmed = query.trim().toLowerCase();
+  useEffect(() => {
+    setCustomerResult(null);
+    if (!open || !canViewCustomers || !trimmed) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void cleanzoApi.admin.getCustomers({ search: trimmed, limit: 3 })
+        .then(response => { if (current) setCustomerResult({ query: trimmed, customers: response.customers }); })
+        .catch(() => { if (current) setCustomerResult({ query: trimmed, customers: [], failed: true }); });
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, canViewCustomers, trimmed]);
+
+  if (!open) return null;
 
   const filteredOrders = (trimmed && canViewOrders)
     ? orders.filter(
@@ -80,14 +95,9 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
       ).slice(0, 3)
     : [];
 
-  const filteredCustomers = (trimmed && canViewCustomers)
-    ? customers.filter(
-        (c) =>
-          c.name.toLowerCase().includes(trimmed) ||
-          c.phone.includes(trimmed) ||
-          (c.email && c.email.toLowerCase().includes(trimmed))
-      ).slice(0, 3)
-    : [];
+  const filteredCustomers = trimmed && canViewCustomers && customerResult?.query === trimmed
+    ? customerResult.customers : [];
+  const searchingCustomers = Boolean(trimmed && canViewCustomers && customerResult?.query !== trimmed);
 
   const filteredServices = (trimmed && canViewServices)
     ? services.filter(
@@ -175,7 +185,7 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
             </div>
           )}
 
-          {query.trim() && !hasResults && (
+          {query.trim() && !hasResults && !searchingCustomers && !customerResult?.failed && (
             <div className="text-center py-8 text-slate-400">
               <p className="break-all text-xs">لا توجد نتائج مطابقة لـ &quot;{query}&quot;</p>
             </div>
@@ -208,6 +218,10 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
           )}
 
           {/* Customers */}
+          {searchingCustomers && <p role="status" className="px-2 text-xs text-slate-500">جاري البحث عن العملاء…</p>}
+          {customerResult?.query === trimmed && customerResult?.failed && (
+            <p role="alert" className="px-2 text-xs text-slate-500">تعذر تحميل نتائج العملاء.</p>
+          )}
           {filteredCustomers.length > 0 && (
             <div>
               <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-1.5 px-2">
@@ -225,6 +239,11 @@ export function AdminSearchModal({ open, onClose }: AdminSearchModalProps) {
                     <span className="min-w-0 break-words">
                       <span className="block text-xs font-bold text-[#07345C] dark:text-white">{c.name}</span>
                       <span className="block text-[11px] text-slate-500 dark:text-slate-400">{c.phone} — {c.ordersCount} طلبات</span>
+                      {c.latestAddress && (
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                          {[c.latestAddress.governorate, c.latestAddress.city, c.latestAddress.area].filter(Boolean).join('، ')}
+                        </span>
+                      )}
                     </span>
                     <ArrowLeft className="w-4 h-4 text-slate-400" />
                   </button>

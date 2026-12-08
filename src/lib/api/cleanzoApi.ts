@@ -816,6 +816,7 @@ export const cleanzoApi = {
       search?: string;
       status?: string;
       source?: string;
+      createdVia?: string;
       dateFrom?: string;
       dateTo?: string;
       minSpent?: number;
@@ -831,6 +832,7 @@ export const cleanzoApi = {
       if (params.search) query.set('search', params.search);
       if (params.status) query.set('status', params.status);
       if (params.source) query.set('source', params.source);
+      if (params.createdVia) query.set('createdVia', params.createdVia);
       if (params.dateFrom) query.set('dateFrom', params.dateFrom);
       if (params.dateTo) query.set('dateTo', params.dateTo);
       if (params.minSpent !== undefined) query.set('minSpent', params.minSpent.toString());

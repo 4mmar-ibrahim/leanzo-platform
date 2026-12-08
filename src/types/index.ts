@@ -444,7 +444,9 @@ export interface CustomerAnalyticsSummary {
 }
 
 export interface CustomerProfile extends User {
-  createdVia?: 'admin' | null;
+  createdVia?: 'admin' | 'customer' | null;
+  acquisitionSource?: string | null;
+  latestAddress?: { governorate: string; city: string; area: string } | null;
   status: 'active' | 'inactive' | 'suspended' | 'deleted' | 'disabled';
   isDeleted?: boolean;
   deletedAt?: string;

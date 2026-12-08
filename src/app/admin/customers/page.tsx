@@ -1,5 +1,7 @@
 'use client';
 
+import { customerChannelLabels, customerRegistrationKey, customerRegistrationLabels } from '@/lib/customerOrigins';
+
 import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
@@ -47,6 +49,8 @@ import {
 } from '@/lib/validation/phoneValidation';
 
 export const CUSTOMER_SOURCE_OPTIONS = [
+  { key: 'unknown', nameAr: 'غير مسجلة', nameEn: 'Unknown', color: '#64748B' },
+  { key: 'website', nameAr: 'الموقع الإلكتروني', nameEn: 'Website', color: '#0866C6' },
   { key: 'whatsapp', nameAr: 'واتساب', nameEn: 'WhatsApp', color: '#25D366' },
   { key: 'facebook', nameAr: 'فيسبوك', nameEn: 'Facebook', color: '#1877F2' },
   { key: 'instagram', nameAr: 'إنستجرام', nameEn: 'Instagram', color: '#E4405F' },
@@ -76,7 +80,15 @@ const DYNAMIC_FIELDS: DynamicFilterField[] = [
       { label: 'تيك توك (TikTok)', value: 'tiktok' },
       { label: 'سوشيال ميديا', value: 'social_media' },
       { label: 'أخرى (Other)', value: 'other' },
+      { label: 'القناة غير مسجلة', value: 'unknown' },
     ],
+  },
+  {
+    id: 'createdVia',
+    label: 'طريقة إنشاء الحساب',
+    type: 'select',
+    placeholder: 'كل طرق التسجيل',
+    options: Object.entries(customerRegistrationLabels).map(([value, label]) => ({ value, label })),
   },
   {
     id: 'spentRange',
@@ -102,16 +114,6 @@ const SORT_OPTIONS: SortOption[] = [
   { label: 'الاسم (أ - ي)', sortBy: 'name', sortOrder: 'asc' },
 ];
 
-const SOURCE_LABELS: Record<string, string> = {
-  website: 'موقع إلكتروني',
-  whatsapp: 'واتساب',
-  facebook: 'فيسبوك',
-  instagram: 'إنستجرام',
-  telegram: 'تيليجرام',
-  tiktok: 'تيك توك',
-  social_media: 'سوشيال ميديا',
-  other: 'أخرى',
-};
 
 export default function AdminCustomersPage() {
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
@@ -145,7 +147,7 @@ export default function AdminCustomersPage() {
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [newPasswordError, setNewPasswordError] = useState('');
-  const [newSource, setNewSource] = useState<string>('whatsapp');
+  const [newSource, setNewSource] = useState<string>('unknown');
   const [newEmail, setNewEmail] = useState('');
   const [newPhoneError, setNewPhoneError] = useState('');
   const [isCreatingCustomer, setIsCreatingCustomer] = useState(false);
@@ -194,7 +196,7 @@ export default function AdminCustomersPage() {
         name: newName.trim(),
         phone: newPhone.trim(),
         password: newPassword.trim() || undefined,
-        source: newSource,
+        source: newSource === 'unknown' ? undefined : newSource,
         email: newEmail.trim() || undefined,
       });
       if (res && (res.success || res.id || res._id || res.phone)) {
@@ -206,6 +208,8 @@ export default function AdminCustomersPage() {
           phone: createdCust.phone || newPhone.trim(),
           email: createdCust.email || (newEmail.trim() ? newEmail.trim() : undefined),
           source: (createdCust.source || newSource) as any,
+          acquisitionSource: createdCust.acquisitionSource ?? null,
+          createdVia: 'admin',
           status: 'active' as const,
           role: 'customer' as const,
           ordersCount: 0,
@@ -224,7 +228,7 @@ export default function AdminCustomersPage() {
         setNewPhone('');
         setNewPassword('');
         setShowPassword(false);
-        setNewSource('whatsapp');
+        setNewSource('unknown');
         setNewEmail('');
         setNewPhoneError('');
         setNewPasswordError('');
@@ -258,6 +262,9 @@ export default function AdminCustomersPage() {
 
       if (dynamicFilters.source && dynamicFilters.source !== 'all') {
         queryParams.source = dynamicFilters.source;
+      }
+      if (dynamicFilters.createdVia && dynamicFilters.createdVia !== 'all') {
+        queryParams.createdVia = dynamicFilters.createdVia;
       }
       if (dynamicFilters.spentRange?.min !== undefined) {
         queryParams.minSpent = dynamicFilters.spentRange.min;
@@ -298,7 +305,10 @@ export default function AdminCustomersPage() {
       list = list.filter((c) => c.status === status);
     }
     if (dynamicFilters.source && dynamicFilters.source !== 'all') {
-      list = list.filter((c) => c.source === dynamicFilters.source);
+      list = list.filter((c) => (c.acquisitionSource ?? 'unknown') === dynamicFilters.source);
+    }
+    if (dynamicFilters.createdVia && dynamicFilters.createdVia !== 'all') {
+      list = list.filter(c => customerRegistrationKey(c.createdVia) === dynamicFilters.createdVia);
     }
     if (search.trim()) {
       const q = search.trim().toLowerCase();
@@ -349,11 +359,11 @@ export default function AdminCustomersPage() {
       toast.info('لا توجد بيانات عملاء لتصديرها');
       return;
     }
-    const header = 'الاسم,الهاتف,البريد,تاريخ التسجيل,إجمالي الإنفاق,عدد الطلبات,الحالة\n';
+    const header = 'الاسم,الهاتف,البريد,تاريخ التسجيل,إجمالي الإنفاق,عدد الطلبات,الحالة,طريقة إنشاء الحساب,القناة\n';
     const rows = customers
       .map((c) => {
         const date = c.createdAt ? new Date(c.createdAt).toLocaleDateString('ar-EG') : '-';
-        return `"${c.name}","${c.phone}","${c.email || ''}","${date}","${c.totalSpent || 0} ج.م","${c.ordersCount || 0}","${c.status || 'active'}"`;
+        return `"${c.name}","${c.phone}","${c.email || ''}","${date}","${c.totalSpent || 0} ج.م","${c.ordersCount || 0}","${c.status || 'active'}","${customerRegistrationLabels[customerRegistrationKey(c.createdVia)]}","${customerChannelLabels[c.acquisitionSource ?? 'unknown'] ?? customerChannelLabels.unknown}"`;
       })
       .join('\n');
     const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
@@ -438,6 +448,7 @@ export default function AdminCustomersPage() {
                   <th className="py-3.5 px-4">الطلبات</th>
                   <th className="py-3.5 px-4">إجمالي الإنفاق</th>
                   <th className="py-3.5 px-4">القناة</th>
+                  <th className="py-3.5 px-4">طريقة إنشاء الحساب</th>
                   <th className="py-3.5 px-4">الحالة</th>
                   <th className="py-3.5 px-4 text-center">الإجراءات</th>
                 </tr>
@@ -489,6 +500,11 @@ export default function AdminCustomersPage() {
                             {customer.createdVia === 'admin' && (
                               <div className="my-0.5"><AdminCreatedBadge createdVia={customer.createdVia} kind="customer" /></div>
                             )}
+                            {customer.latestAddress && (
+                              <span className="block break-words text-[11px] text-slate-600 dark:text-slate-400">
+                                {[customer.latestAddress.governorate, customer.latestAddress.city, customer.latestAddress.area].filter(Boolean).join('، ')}
+                              </span>
+                            )}
                             {customer.discount ? (
                               <span className="text-[10px] text-emerald-500 font-semibold block">
                                 خصم VIP خاص {customer.discount}%
@@ -520,8 +536,11 @@ export default function AdminCustomersPage() {
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                          {SOURCE_LABELS[customer.source] || customer.source || 'موقع إلكتروني'}
+                          {customerChannelLabels[customer.acquisitionSource ?? 'unknown'] ?? customerChannelLabels.unknown}
                         </span>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {customerRegistrationLabels[customerRegistrationKey(customer.createdVia)]}
                       </td>
                       <td className="py-3.5 px-4">
                         <span
@@ -770,7 +789,7 @@ export default function AdminCustomersPage() {
           {/* Customer Source Selector (Polished Graphical Cards) */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              قناة اكتساب العميل (Customer Source) <span className="text-rose-500">*</span>
+              قناة اكتساب العميل (اختياري)
             </label>
             <div
               className="grid grid-cols-2 sm:grid-cols-3 gap-2.5"

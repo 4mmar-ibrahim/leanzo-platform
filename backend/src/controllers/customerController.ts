@@ -5,6 +5,7 @@ import { User } from '../models/User.js';
 import { Booking, BookingStatus } from '../models/Booking.js';
 import { CustomerAddress } from '../models/CustomerAddress.js';
 import prisma from '../config/prisma.js';
+import { getLatestSavedAddresses, latestLegacyAddress } from '../services/customerAddressSummary.js';
 import { SCHEDULE_LOCK, withBookingLock } from '../services/availabilityService.js';
 import { AuditLog } from '../models/AuditLog.js';
 import { sendSuccess, sendError } from '../utils/responseHandler.js';
@@ -21,6 +22,7 @@ export async function getAllCustomersAdmin(req: Request, res: Response): Promise
       search,
       status,
       source,
+      createdVia,
       dateFrom,
       dateTo,
       minSpent,
@@ -35,7 +37,9 @@ export async function getAllCustomersAdmin(req: Request, res: Response): Promise
 
     const filter: any = {};
     if (status && status !== 'all') filter.status = status;
-    if (source && source !== 'all') filter.source = source;
+    if (typeof source === 'string' && source !== 'all') filter.acquisitionSource = source === 'unknown' ? null : source;
+    if (createdVia === 'admin' || createdVia === 'customer') filter.createdVia = createdVia;
+    if (createdVia === 'unknown') filter.createdVia = null;
 
     // Search query
     if (search && typeof search === 'string' && search.trim()) {
@@ -96,9 +100,13 @@ export async function getAllCustomersAdmin(req: Request, res: Response): Promise
       User.find(filter).select('-password').sort(sort).skip(skip).limit(limitNum),
       User.countDocuments(filter),
     ]);
+    const latestAddresses = await getLatestSavedAddresses(customers.map(customer => String(customer._id)));
 
     sendSuccess(res, {
-      customers,
+      customers: customers.map(customer => ({
+        ...(customer.toObject ? customer.toObject() : customer),
+        latestAddress: latestAddresses.get(String(customer._id)) ?? latestLegacyAddress(customer.addresses),
+      })),
       pagination: {
         total,
         page: pageNum,
@@ -125,16 +133,18 @@ export async function getCustomerDetailsAdmin(req: Request, res: Response): Prom
       return;
     }
 
-    const [bookings, savedAddresses] = await Promise.all([
+    const [bookings, savedAddresses, latestAddresses] = await Promise.all([
       Booking.find({
         $or: [{ customerId: customer._id }, { customerPhone: customer.phone }],
       }).sort({ createdAt: -1 }),
       CustomerAddress.find({
-        $or: [{ customerId: customer._id }, { customerPhone: customer.phone }],
+        customerId: customer._id,
       }).sort({ isDefault: -1, createdAt: -1 }),
+      getLatestSavedAddresses([String(customer._id)]),
     ]);
 
     const customerObj = customer.toObject ? customer.toObject() : { ...customer };
+    customerObj.latestAddress = latestAddresses.get(String(customer._id)) ?? latestLegacyAddress(customerObj.addresses);
     customerObj.addresses = savedAddresses && savedAddresses.length > 0 ? savedAddresses : customerObj.addresses || [];
 
     // Calculate real stats directly from database records
@@ -306,11 +316,12 @@ export async function createCustomerAdmin(req: AuthenticatedAdminRequest, res: R
 
     // Customer source normalization:
     const allowedSources = ['website', 'whatsapp', 'facebook', 'instagram', 'telegram', 'tiktok', 'social_media', 'other'];
-    let cleanSource = 'other';
+    let recordedSource: string | null = null;
     if (source && typeof source === 'string') {
       const s = source.trim().toLowerCase();
-      cleanSource = allowedSources.includes(s) ? s : 'other';
+      if (allowedSources.includes(s)) recordedSource = s;
     }
+    const cleanSource = recordedSource ?? 'other';
 
     // Password handling:
     let hashedPassword = '';
@@ -338,6 +349,7 @@ export async function createCustomerAdmin(req: AuthenticatedAdminRequest, res: R
       tags: Array.isArray(tags) ? tags : [],
       discount: Number(discount) || 0,
       source: cleanSource,
+      acquisitionSource: recordedSource,
       createdVia: 'admin',
       addresses: [],
     });
@@ -357,6 +369,8 @@ export async function createCustomerAdmin(req: AuthenticatedAdminRequest, res: R
       phone: newCustomer.phone,
       email: newCustomer.email,
       source: newCustomer.source,
+      acquisitionSource: newCustomer.acquisitionSource,
+      createdVia: newCustomer.createdVia,
       status: newCustomer.status,
     };
 
@@ -424,7 +438,10 @@ export async function updateCustomerStatusAdmin(req: Request, res: Response): Pr
     if (source && typeof source === 'string') {
       const s = source.trim().toLowerCase();
       const allowedSources = ['website', 'whatsapp', 'facebook', 'instagram', 'telegram', 'tiktok', 'social_media', 'other'];
-      customer.source = allowedSources.includes(s) ? (s as any) : customer.source;
+      if (allowedSources.includes(s) || s === 'unknown') {
+        customer.source = s === 'unknown' ? 'other' : (s as any);
+        customer.acquisitionSource = s === 'unknown' ? null : (s as any);
+      }
     }
 
     if (phone !== undefined) {

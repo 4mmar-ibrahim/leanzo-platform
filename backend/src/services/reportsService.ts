@@ -9,6 +9,7 @@ import { Technician } from '../models/Technician.js';
 import { parseTimeToMinutes } from '../utils/timeFormat.js';
 import { getCairoDateFromDate } from './availabilityService.js';
 import { readInvoiceAdjustment, toCents } from '../utils/bookingMoney.js';
+import { getLatestSavedAddresses, latestLegacyAddress } from './customerAddressSummary.js';
 
 export type ReportPeriod =
   | 'today'
@@ -172,6 +173,23 @@ function buildBookingDateQuery(range: Pick<ParsedDateRange, 'startStr' | 'endStr
   return { date: { $gte: range.startStr, $lte: range.endStr } };
 }
 
+async function getCustomerAcquisition(range: ParsedDateRange) {
+  const groups = await prisma.user.groupBy({
+    by: ['acquisitionSource'],
+    where: { isDeleted: false, createdAt: { gte: range.start, lte: range.end } },
+    _count: { _all: true },
+  });
+  const total = groups.reduce((sum, group) => sum + group._count._all, 0);
+  return {
+    total,
+    channels: groups.map(group => ({
+      source: group.acquisitionSource ?? 'unknown',
+      count: group._count._all,
+      percentage: Math.round(group._count._all / total * 1000) / 10,
+    })).sort((a, b) => b.count - a.count || a.source.localeCompare(b.source)),
+  };
+}
+
 /**
  * Helper to calculate growth percentage safely without Infinity or NaN.
  * When previous is 0 and current > 0, returns null ("new baseline period") rather than a misleading +100%.
@@ -274,14 +292,11 @@ export async function getReportsOverview(filter: ReportFilter = {}) {
 export async function getCustomersReport(filter: ReportFilter = {}) {
   const range = parseDateFilter(filter);
 
-  const [allCustomers, newCustomers, bookings] = await Promise.all([
+  const [allCustomers, acquisition, bookings] = await Promise.all([
     User.find({ isDeleted: { $ne: true } })
-      .select('name phone email status totalSpent ordersCount addresses createdAt source tags')
+      .select('name phone email status totalSpent ordersCount addresses createdAt acquisitionSource createdVia')
       .lean(),
-    User.countDocuments({
-      isDeleted: { $ne: true },
-      createdAt: { $gte: range.start, $lte: range.end },
-    }),
+    getCustomerAcquisition(range),
     Booking.find(buildBookingDateQuery(range))
       .select('customerId customerPhone customerName serviceSnapshot address status finalPrice')
       .lean(),
@@ -340,19 +355,25 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
     .sort((a, b) => b.count - a.count);
 
   // List of customers mapped with fresh stats
-  const customersList = allCustomers.map((c) => ({
-    id: c._id.toString(),
-    name: c.name,
-    phone: c.phone,
-    email: c.email || '',
-    status: c.status,
-    ordersCount: c.ordersCount || 0,
-    totalSpent: c.totalSpent || 0,
-    governorate: c.addresses?.[0]?.governorate || 'القاهرة',
-    city: c.addresses?.[0]?.city || c.addresses?.[0]?.area || 'الرئيسية',
-    createdAt: c.createdAt,
-    source: c.source || 'website',
-  }));
+  const latestAddresses = await getLatestSavedAddresses(allCustomers.map(customer => String(customer._id)));
+  const customersList = allCustomers.map((c) => {
+    const latestAddress = latestAddresses.get(String(c._id)) ?? latestLegacyAddress(c.addresses);
+    return {
+      id: c._id.toString(),
+      name: c.name,
+      phone: c.phone,
+      email: c.email || '',
+      status: c.status,
+      ordersCount: c.ordersCount || 0,
+      totalSpent: c.totalSpent || 0,
+      governorate: latestAddress?.governorate ?? '',
+      city: latestAddress?.city ?? '',
+      latestAddress,
+      createdAt: c.createdAt,
+      source: c.acquisitionSource ?? 'unknown',
+      createdVia: c.createdVia ?? 'unknown',
+    };
+  });
 
   return {
     period: range.periodName,
@@ -360,7 +381,7 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
     endDate: range.endStr,
     summary: {
       totalCustomers,
-      newCustomers,
+      newCustomers: acquisition.total,
       activeInPeriodCount,
       inactiveInPeriodCount,
       returningCustomersCount,
@@ -370,6 +391,7 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
     customersByGovernorate,
     customersByService,
     customersList,
+    acquisition,
   };
 }
 
@@ -1194,12 +1216,9 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
   const range = parseDateFilter(filter);
   const bookingQuery = buildBookingDateQuery(range);
 
-  const [totalCustomers, newCustomersInPeriod, bookings, operatingEntries] = await Promise.all([
+  const [totalCustomers, acquisition, bookings, operatingEntries] = await Promise.all([
     User.countDocuments({ isDeleted: { $ne: true } }),
-    User.countDocuments({
-      isDeleted: { $ne: true },
-      createdAt: { $gte: range.start, $lte: range.end },
-    }),
+    getCustomerAcquisition(range),
     Booking.find(bookingQuery).lean(),
     prisma.operatingExpense.groupBy({
       by: ['kind'],
@@ -1303,7 +1322,8 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
     startDate: range.startStr,
     endDate: range.endStr,
     totalCustomers,
-    newCustomers: newCustomersInPeriod,
+    newCustomers: acquisition.total,
+    acquisition,
     totalOrders,
     newOrders,
     completedOrders,

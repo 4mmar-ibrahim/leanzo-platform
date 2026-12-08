@@ -168,6 +168,9 @@ async function run() {
     const createdCustomers = await User.create([
       {
         name: `${testPrefix} Customer 1`,
+        createdVia: 'customer',
+        source: 'website',
+        acquisitionSource: 'website',
         phone: `+20100${Date.now().toString().slice(-6)}1`,
         password: 'Password123!',
         status: 'active',
@@ -175,6 +178,9 @@ async function run() {
       },
       {
         name: `${testPrefix} Customer 2`,
+        createdVia: 'admin',
+        source: 'whatsapp',
+        acquisitionSource: 'whatsapp',
         phone: `+20100${Date.now().toString().slice(-6)}2`,
         password: 'Password123!',
         status: 'active',
@@ -182,6 +188,7 @@ async function run() {
       },
       {
         name: `${testPrefix} Customer 3`,
+        source: 'whatsapp',
         phone: `+20100${Date.now().toString().slice(-6)}3`,
         password: 'Password123!',
         status: 'active',
@@ -204,6 +211,15 @@ async function run() {
     ]);
     seededCustomerIds = createdCustomers.map((c) => c._id.toString());
     assert(createdCustomers.length === 5, '5 Controlled test customers created in database');
+    const savedAddressBase = {
+      customerId: seededCustomerIds[0], customerPhone: createdCustomers[0].phone,
+      governorateId: 'qa-gov', governorateNameSnapshot: 'محافظة اختبار',
+      cityId: 'qa-city', cityNameSnapshot: 'مدينة اختبار',
+    };
+    await prisma.customerAddress.createMany({ data: [
+      { ...savedAddressBase, area: 'عنوان افتراضي قديم', isDefault: true, createdAt: new Date('2026-01-01T10:00:00Z') },
+      { ...savedAddressBase, area: 'آخر عنوان مضاف', createdAt: new Date('2026-01-02T10:00:00Z') },
+    ] });
 
     // 2. Create 10 Bookings with strictly known amounts:
     // 4 Completed: 200, 300, 400, 500 = 1,400 EGP total completed revenue!
@@ -539,6 +555,34 @@ async function run() {
     assert(custRes.status === 200, 'GET /api/reports/customers returned HTTP 200');
     assert(custRes.body.data.customersList.length >= 5, 'Customers list returns seeded customers');
     assert(custRes.body.data.customersByGovernorate.length > 0, 'Customers grouped by governorate returned');
+    const acquisition = custRes.body.data.acquisition;
+    const reportingHeaders = { Authorization: `Bearer ${adminReportsToken}` };
+    const [channelKpis, adminCustomers, selfRegistrations, legacyCustomers] = await Promise.all([
+      api('/api/dashboard/kpis?period=today', { headers: reportingHeaders }),
+      ...['admin', 'customer', 'unknown'].map(via =>
+        api(`/api/customers?search=${testPrefix}&createdVia=${via}`, { headers: reportingHeaders })),
+    ]);
+    assert(JSON.stringify(channelKpis.body.data.acquisition) === JSON.stringify(acquisition),
+      'Dashboard and customer report use the same acquisition counts');
+    assert(acquisition.channels.reduce((total: number, channel: any) => total + channel.count, 0) === acquisition.total &&
+      acquisition.channels.every((channel: any) => channel.percentage === Math.round(channel.count / acquisition.total * 1000) / 10),
+    'Channel percentages are calculated from actual counts and include unknown sources');
+    assert(custRes.body.data.customersList.find((customer: any) => customer.id === seededCustomerIds[2]).source === 'unknown',
+      'An old default WhatsApp value is not presented as confirmed acquisition');
+    assert(adminCustomers.status === 200 && adminCustomers.body.data.pagination.total === 1 &&
+      selfRegistrations.status === 200 && selfRegistrations.body.data.pagination.total === 1 &&
+      legacyCustomers.status === 200 && legacyCustomers.body.data.pagination.total === 3,
+    'CRM filters separate self-registration, admin creation and unverified legacy accounts');
+    const [searchedCustomer, customerProfile] = await Promise.all([
+      api(`/api/customers?search=${encodeURIComponent(createdCustomers[0].phone)}`, { headers: reportingHeaders }),
+      api(`/api/customers/${seededCustomerIds[0]}`, { headers: reportingHeaders }),
+    ]);
+    const reportedCustomer = custRes.body.data.customersList.find((customer: any) => customer.id === seededCustomerIds[0]);
+    assert(searchedCustomer.status === 200 && customerProfile.status === 200 &&
+      [searchedCustomer.body.data.customers[0], customerProfile.body.data.customer, reportedCustomer]
+        .every(customer => customer?.latestAddress?.area === 'آخر عنوان مضاف') &&
+      customerProfile.body.data.addresses[0].isDefault,
+    'Customer search, profile and reports show the newest entered address and preserve the booking default');
 
     assert(servRes.status === 200, 'GET /api/reports/services returned HTTP 200');
     assert(servRes.body.data.allServices.length > 0, 'All services statistics returned');
@@ -751,6 +795,7 @@ async function run() {
     // Cleanup seeded test records
     console.log('🧹 Cleaning up test records...');
     if (seededCustomerIds.length > 0) {
+      await prisma.customerAddress.deleteMany({ where: { customerId: { in: seededCustomerIds } } });
       await User.deleteMany({ _id: { $in: seededCustomerIds } });
     }
     if (seededBookingIds.length > 0) {

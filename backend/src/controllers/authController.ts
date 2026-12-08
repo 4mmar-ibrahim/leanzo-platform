@@ -88,6 +88,9 @@ export async function registerCustomer(req: Request, res: Response): Promise<voi
       password,
       email: email ? email.trim() : undefined,
       addresses: [],
+      createdVia: 'customer',
+      source: 'website',
+      acquisitionSource: 'website',
     });
 
     // Automatic Notifications for Customer Registration

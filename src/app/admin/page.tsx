@@ -25,7 +25,7 @@ import { useOrderStore } from '@/store/useOrderStore';
 import { useCustomerStore } from '@/store/useCustomerStore';
 import { useServiceStore } from '@/store/useServiceStore';
 import { useTechnicianStore } from '@/store/useTechnicianStore';
-import { useAnalyticsResetStore } from '@/store/useAnalyticsResetStore';
+import { CustomerAcquisition } from '@/components/admin/CustomerAcquisition';
 import { ClearStatsButton } from '@/components/admin/ClearStatsButton';
 import { OrderStatus } from '@/types';
 import { formatTimeTo12Hour } from '@/lib/timeUtils';
@@ -47,7 +47,7 @@ export default function AdminDashboardPage() {
   const technicians = useTechnicianStore((s) => s.technicians);
   const updateOrderStatus = useOrderStore((s) => s.updateOrderStatusApi);
   const fetchAdminOrders = useOrderStore((s) => s.fetchAdminOrders);
-  const isCleared = useAnalyticsResetStore((s) => s.isCleared);
+  const kpiRequest = React.useRef(0);
 
   const periodMapping: Record<'today' | '7days' | '30days' | 'year', string> = React.useMemo(() => ({
     today: 'today',
@@ -57,17 +57,17 @@ export default function AdminDashboardPage() {
   }), []);
 
   const fetchDashboardKPIs = React.useCallback(async () => {
+    const request = ++kpiRequest.current;
     setIsLoadingKPIs(true);
     try {
       const period = periodMapping[dateFilter];
       const res = await cleanzoApi.admin.getDashboardKPIs(period);
-      if (res) {
-        setKpiData(res);
-      }
+      if (request === kpiRequest.current) setKpiData(res ?? null);
     } catch (err) {
       console.error('Failed to fetch dashboard KPIs from backend:', err);
+      if (request === kpiRequest.current) setKpiData(null);
     } finally {
-      setIsLoadingKPIs(false);
+      if (request === kpiRequest.current) setIsLoadingKPIs(false);
     }
   }, [dateFilter, periodMapping]);
 
@@ -90,7 +90,6 @@ export default function AdminDashboardPage() {
   }, [fetchAdminOrders, fetchDashboardKPIs]);
 
   // Authoritative Dynamic KPIs (from backend single source of truth with fallback)
-  const isZeroed = isCleared && (kpiData ? kpiData.totalOrders === 0 : orders.length === 0);
   const totalCustomers = kpiData?.totalCustomers ?? customers.length;
   const totalOrders = kpiData?.totalOrders ?? orders.length;
   const newOrders = kpiData?.newOrders ?? orders.filter((o) => o.status === 'pending').length;
@@ -407,31 +406,13 @@ export default function AdminDashboardPage() {
 
             {/* Channels */}
             <div className="mt-8 pt-6 border-t border-slate-100 dark:border-[#133B61]/80">
-              <h4 className="text-xs font-bold text-[#07345C] dark:text-white mb-3">قنوات اكتساب العملاء</h4>
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">
-                  <span className="text-[11px] text-slate-400 block">الموقع الإلكتروني</span>
-                  <span className="font-bold text-[#07345C] dark:text-white">{isZeroed ? '0%' : '58% (مباشر)'}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">
-                  <span className="text-[11px] text-slate-400 block">واتساب كلينزو</span>
-                  <span className="font-bold text-[#07345C] dark:text-white">{isZeroed ? '0%' : '24%'}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">
-                  <span className="text-[11px] text-slate-400 block">السوشيال ميديا</span>
-                  <span className="font-bold text-[#07345C] dark:text-white">{isZeroed ? '0%' : '12%'}</span>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#041728] border border-slate-200/60 dark:border-[#133B61]">
-                  <span className="text-[11px] text-slate-400 block">أخرى / ترشيح</span>
-                  <span className="font-bold text-[#07345C] dark:text-white">{isZeroed ? '0%' : '6%'}</span>
-                </div>
-              </div>
+              <CustomerAcquisition data={kpiData?.acquisition} loading={isLoadingKPIs} />
             </div>
           </div>
 
           <div className="mt-4 pt-3 border-t border-slate-100 dark:border-[#133B61]/80 text-center">
             <Link href="/admin/reports" className="text-xs text-[#0866C6] hover:text-[#07345C] font-bold">
-              تصدير تقرير القنوات والمبيعات ←
+              عرض التقارير ←
             </Link>
           </div>
         </div>

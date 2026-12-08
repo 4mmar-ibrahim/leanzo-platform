@@ -1,5 +1,7 @@
 'use client';
 
+import { customerChannelLabels } from '@/lib/customerOrigins';
+
 import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -136,7 +138,7 @@ export default function AdminCustomerDetailPage() {
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editSource, setEditSource] = useState<string>('whatsapp');
+  const [editSource, setEditSource] = useState<string>('unknown');
   const [editPhoneError, setEditPhoneError] = useState('');
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -401,7 +403,7 @@ export default function AdminCustomerDetailPage() {
     setEditName(customer?.name || '');
     setEditPhone(customer?.phone || '');
     setEditEmail(customer?.email || '');
-    setEditSource(customer?.source || 'whatsapp');
+    setEditSource(customer?.acquisitionSource ?? 'unknown');
     setEditPhoneError('');
     setIsEditModalOpen(true);
   };
@@ -442,11 +444,13 @@ export default function AdminCustomerDetailPage() {
     setIsSavingEdit(true);
     try {
       const cId = customer._id || customer.id || customerId;
+      const sourceChanged = editSource !== (customer.acquisitionSource ?? 'unknown');
+      const acquisitionSource = editSource === 'unknown' ? null : editSource;
       const res = await cleanzoApi.admin.updateCustomer(cId, {
         name: editName.trim(),
         phone: editPhone.trim(),
         email: editEmail.trim() || undefined,
-        source: editSource,
+        source: sourceChanged ? editSource : undefined,
       });
       if (res && (res.success || res.id || res._id || res.phone)) {
         toast.success('تم تحديث بيانات العميل بنجاح');
@@ -455,14 +459,14 @@ export default function AdminCustomerDetailPage() {
           name: editName.trim(),
           phone: editPhone.trim(),
           email: editEmail.trim() || null,
-          source: editSource,
+          acquisitionSource,
         }));
         try {
           useCustomerStore.getState().updateCustomer(cId, {
             name: editName.trim(),
             phone: editPhone.trim(),
             email: editEmail.trim() || undefined,
-            source: editSource as any,
+            acquisitionSource,
           });
         } catch {
           // ignore
@@ -773,25 +777,15 @@ export default function AdminCustomerDetailPage() {
                   <span>
                     القناة:{' '}
                     <strong className="text-slate-700 dark:text-slate-300">
-                      {({
-                        website: 'موقع إلكتروني',
-                        whatsapp: 'واتساب',
-                        facebook: 'فيسبوك',
-                        instagram: 'إنستجرام',
-                        telegram: 'تيليجرام',
-                        tiktok: 'تيك توك',
-                        social_media: 'سوشيال ميديا',
-                        other: 'أخرى',
-                      } as Record<string, string>)[customer.source] || customer.source || 'موقع إلكتروني'}
+                      {customerChannelLabels[customer.acquisitionSource ?? 'unknown'] ?? customerChannelLabels.unknown}
                     </strong>
                   </span>
                 </div>
-                {customer.addresses && customer.addresses.length > 0 ? (
+                {customer.latestAddress ? (
                   <div className="flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
                     <MapPin className="w-3.5 h-3.5 text-emerald-500" />
                     <span>
-                      {customer.addresses[0].cityNameSnapshot || customer.addresses[0].city}
-                      {customer.addresses[0].area ? `، ${customer.addresses[0].area}` : ''}
+                      {[customer.latestAddress.governorate, customer.latestAddress.city, customer.latestAddress.area].filter(Boolean).join('، ')}
                     </span>
                   </div>
                 ) : (
@@ -1841,6 +1835,7 @@ export default function AdminCustomerDetailPage() {
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
+                { id: 'unknown', label: 'غير مسجلة' },
                 { id: 'whatsapp', label: 'واتساب' },
                 { id: 'facebook', label: 'فيسبوك' },
                 { id: 'instagram', label: 'إنستجرام' },
