@@ -29,6 +29,8 @@ router.get('/bookings', authenticateAdmin, authorize('reports', 'view'), getBook
 router.get('/subscriptions', authenticateAdmin, authorize('reports', 'view'), getSubscriptionsReportController);
 router.post('/expenses', authenticateAdmin, authorize('reports', 'edit'),
   recordAuditLog('create_operating_expense', 'reports', { entityType: 'operatingExpense' }), createOperatingExpenseController);
+router.post('/entries', authenticateAdmin, authorize('reports', 'edit'),
+  recordAuditLog('create_operating_expense', 'reports', { entityType: 'operatingExpense' }), createOperatingExpenseController);
 
 // Dashboard / KPI summary (requires reports.view)
 router.get('/dashboard-kpis', authenticateAdmin, authorize('reports', 'view'), getDashboardKPIsController);

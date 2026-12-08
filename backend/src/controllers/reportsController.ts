@@ -18,30 +18,32 @@ import { isMoney, toCents } from '../utils/bookingMoney.js';
 import prisma from '../config/prisma.js';
 
 export async function createOperatingExpenseController(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
-  const { id, date, amount, category, note } = req.body ?? {};
+  const { id, date, amount, category, note, kind = 'expense' } = req.body ?? {};
   const label = typeof category === 'string' ? category.trim() : '';
   const description = typeof note === 'string' ? note.trim() : '';
   if (typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ||
-      !isBookingDate(date) || !isMoney(amount) || amount === 0 || !label || label.length > 80 || description.length > 250) {
-    sendError(res, 'أدخل تاريخًا ومبلغًا موجبًا صحيحًا وتصنيفًا للمصروف', 422, 'INVALID_EXPENSE');
+      !isBookingDate(date) || !isMoney(amount) || amount === 0 || !label || label.length > 80 ||
+      description.length > 250 || (kind !== 'expense' && kind !== 'income')) {
+    sendError(res, 'أدخل تاريخًا ومبلغًا موجبًا صحيحًا وتصنيفًا للحركة المالية', 422, 'INVALID_EXPENSE');
     return;
   }
   const createdById = String(req.admin!._id);
   const amountCents = toCents(amount);
   try {
     await prisma.operatingExpense.createMany({
-      data: { id, date, amountCents, category: label, note: description || null, createdById },
+      data: { id, date, amountCents, category: label, note: description || null, createdById, kind },
       skipDuplicates: true,
     });
     const expense = await prisma.operatingExpense.findUniqueOrThrow({ where: { id } });
     if (expense.createdById !== createdById || expense.date !== date || expense.amountCents !== amountCents ||
-        expense.category !== label || expense.note !== (description || null)) {
+        expense.category !== label || expense.note !== (description || null) || expense.kind !== kind) {
       sendError(res, 'تم استخدام معرّف التسجيل بالفعل. افتح النموذج من جديد.', 409, 'EXPENSE_CONFLICT');
       return;
     }
-    sendSuccess(res, { id, date, amount, category: label }, 'تم تسجيل المصروف', 201);
+    if (kind === 'income') Object.assign(req, { auditAction: 'create_operating_income' });
+    sendSuccess(res, { id, date, amount, category: label, kind }, kind === 'income' ? 'تم تسجيل المبلغ الوارد' : 'تم تسجيل المصروف', 201);
   } catch {
-    sendError(res, 'تعذر تسجيل المصروف', 500);
+    sendError(res, 'تعذر تسجيل الحركة المالية', 500);
   }
 }
 

@@ -725,7 +725,11 @@ class BackupService {
             const entry = zip.getEntry(`database/${tbl}.json`);
             if (entry) {
               const rawJson = entry.getData().toString('utf-8');
-              const docs = JSON.parse(rawJson);
+              const restoredDocs = JSON.parse(rawJson);
+              // Older archives predate the expense/income distinction.
+              const docs = tbl === 'operating_expenses' && Array.isArray(restoredDocs)
+                ? restoredDocs.map(record => ({ kind: 'expense', ...record }))
+                : restoredDocs;
 
               if (Array.isArray(docs) && docs.length > 0) {
                 // Batch insert using json_populate_recordset in chunks of 500

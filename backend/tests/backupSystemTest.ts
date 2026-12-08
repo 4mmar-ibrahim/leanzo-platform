@@ -178,6 +178,12 @@ async function runBackupSystemTests() {
       timeSlotStart: '12:00', scheduledStart: '12:00', scheduledEnd: '13:00',
     } });
 
+    const expenseId = crypto.randomUUID();
+    const incomeId = crypto.randomUUID();
+    await prisma.operatingExpense.createMany({ data: [
+      { id: expenseId, date, amountCents: 20000, category: 'QA expense', createdById: 'qa' },
+      { id: incomeId, date, amountCents: 7525, category: 'QA income', createdById: 'qa', kind: 'income' },
+    ] });
     const sampleName = `backup-test..${crypto.randomUUID()}.png`;
     const samplePath = path.join(uploadsDirectory, 'images', sampleName);
     const sampleBytes = Buffer.from('Test image contents');
@@ -281,9 +287,25 @@ async function runBackupSystemTests() {
       await assertSlotAvailability({ dateStr: date, timeStr, serviceId, customDuration: 30 });
     }
     fs.writeFileSync(samplePath, 'Changed after backup');
+    const financialPath = 'database/operating_expenses.json';
+    const financialRows = JSON.parse(zip.getEntry(financialPath)!.getData().toString('utf-8'));
+    const legacyExpense = financialRows.find((entry: { id: string }) => entry.id === expenseId);
+    delete legacyExpense.kind;
+    const financialData = Buffer.from(JSON.stringify(financialRows));
+    const entryChecksums = JSON.parse(zip.getEntry('checksums.json')!.getData().toString('utf-8'));
+    entryChecksums[financialPath] = crypto.createHash('sha256').update(financialData).digest('hex');
+    zip.updateFile(financialPath, financialData);
+    zip.updateFile('checksums.json', Buffer.from(JSON.stringify(entryChecksums)));
+    zip.writeZip(zipPath);
+    await prisma.operatingExpense.deleteMany({ where: { id: { in: [expenseId, incomeId] } } });
     const restoreRes = await makeRequest('POST', `/admin/backups/${backupId}/restore`, {}, ownerToken);
     assert(restoreRes.status === 200, `POST /admin/backups/:id/restore returns HTTP 200 (got ${restoreRes.status})`);
     assert(restoreRes.body.success === true, 'Restore response indicates success: true');
+    const restoredExpense = await prisma.operatingExpense.findUniqueOrThrow({ where: { id: expenseId } });
+    const restoredIncome = await prisma.operatingExpense.findUniqueOrThrow({ where: { id: incomeId } });
+    assert(restoredExpense.kind === 'expense' && restoredExpense.amountCents === 20000 &&
+      restoredIncome.kind === 'income' && restoredIncome.amountCents === 7525,
+      'Restore preserves incoming amounts and classifies pre-upgrade entries as expenses');
     const restoredOrder = await prisma.booking.findUniqueOrThrow({ where: { id: orderId } });
     const restoredVisit = await prisma.subscriptionVisit.findUniqueOrThrow({ where: { id: visitId } });
     assert(restoredOrder.customerPhone === customer.customerPhone && restoredOrder.scheduledStart === '10:00'

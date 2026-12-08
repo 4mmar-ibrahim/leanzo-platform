@@ -441,6 +441,7 @@ model Review {
 // 13. Audit Log Model
 model OperatingExpense {
   id          String   @id @default(uuid())
+  kind        String   @default("expense")
   date        String
   amountCents Int
   category    String

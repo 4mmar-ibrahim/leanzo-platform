@@ -612,6 +612,7 @@ async function runCategorySchedulingEngineTests() {
       const readFinancials = async () => (await (await fetch(reportUrl, { headers: adminHeaders })).json() as any).data.invoiceFinancials;
       const expenseUrl = `${baseUrl}/api/reports/expenses`;
       const expense = { id: randomUUID(), amount: 200, date: regressionDate, category: 'عمولة اختبار' };
+      const income = { ...expense, id: randomUUID(), amount: 75.25, category: 'وارد اختبار', kind: 'income' };
       const postExpense = (body: typeof expense, headers = adminHeaders) => fetch(expenseUrl, {
         method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
       });
@@ -620,25 +621,45 @@ async function runCategorySchedulingEngineTests() {
         assert((await postExpense(expense, { Authorization: '' })).status === 401, 'An unauthenticated caller cannot record an expense');
         assert((await postExpense(expense)).status === 201 && (await postExpense(expense)).status === 201,
           'Submitting the same expense twice is safe to retry');
+        const postIncome = (body: object) => fetch(`${baseUrl}/api/reports/entries`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders }, body: JSON.stringify(body),
+        });
+        const incomeResponse = await postIncome(income);
+        assert(incomeResponse.status === 201 && (await incomeResponse.json() as any).data.kind === 'income' &&
+          (await postIncome(income)).status === 201, 'Additional income is saved separately and retries do not double count it');
+        assert((await postIncome({ ...income, kind: 'expense' })).status === 409,
+          'A retry cannot reclassify an existing financial entry');
         const otherExpense = { ...expense, id: randomUUID(), date: testDate };
         assert((await postExpense(otherExpense)).status === 201, 'An expense can be recorded on a different date');
         try {
           const pendingFinancials = await readFinancials();
           assert(pendingFinancials.recognizedRevenue === baseFinancials.recognizedRevenue &&
-            pendingFinancials.expenses === baseFinancials.expenses + 200,
+            pendingFinancials.expenses === baseFinancials.expenses + 200 &&
+            pendingFinancials.otherIncome === baseFinancials.otherIncome + 75.25,
             'Pending orders contribute no revenue and expenses follow the report date');
           await prisma.booking.update({ where: { id: previous.json.data.id }, data: { status: 'completed' } });
           const completedFinancials = await readFinancials();
           assert(completedFinancials.recognizedRevenue === baseFinancials.recognizedRevenue + expected &&
             completedFinancials.manualDiscounts === baseFinancials.manualDiscounts + 10.25 &&
             completedFinancials.additions === baseFinancials.additions + 25.5 &&
-            completedFinancials.netAfterExpenses === baseFinancials.netAfterExpenses + expected - 200,
+            completedFinancials.netAfterExpenses === baseFinancials.netAfterExpenses + expected + 75.25 - 200,
             'Completed invoices and expenses reconcile without deducting the invoice adjustment twice');
+          const reportPeriod = `period=custom&startDate=${regressionDate}&endDate=${regressionDate}`;
+          for (const tab of ['orders', 'revenue']) {
+            const response = await fetch(`${baseUrl}/api/reports/${tab}?${reportPeriod}`, { headers: adminHeaders });
+            const summary = (await response.json() as any).data?.summary;
+            assert(response.ok && summary.completedRevenue === completedFinancials.recognizedRevenue,
+              `Completed revenue in ${tab} matches the financial summary exactly`);
+            if (tab === 'revenue') {
+              assert(summary.totalDiscountsGiven === completedFinancials.invoiceDiscounts,
+                'Revenue report discounts match the financial summary');
+            }
+          }
         } finally {
           await prisma.operatingExpense.deleteMany({ where: { id: otherExpense.id } });
         }
       } finally {
-        await prisma.operatingExpense.deleteMany({ where: { id: expense.id } });
+        await prisma.operatingExpense.deleteMany({ where: { id: { in: [expense.id, income.id] } } });
         await prisma.booking.update({ where: { id: previous.json.data.id }, data: { status: previous.json.data.status } });
       }
 

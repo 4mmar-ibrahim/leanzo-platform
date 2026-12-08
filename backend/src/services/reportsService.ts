@@ -389,10 +389,10 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
   let confirmedCount = 0;
   let assignedCount = 0;
   let inProgressCount = 0;
-  let completedCount = 0;
   let cancelledCount = 0;
   let totalDurationMinutes = 0;
-  let completedRevenue = 0;
+  const { completed, revenue: completedRevenue, average: averageOrderValue } = getCompletedFinancials<IBooking>(bookings);
+  const completedCount = completed.length;
 
   const ordersByServiceMap: Record<string, { title: string; count: number; revenue: number }> = {};
   const ordersByCategoryMap: Record<string, number> = { car: 0, home: 0 };
@@ -412,10 +412,6 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
         break;
       case 'in_progress':
         inProgressCount++;
-        break;
-      case 'completed':
-        completedCount++;
-        completedRevenue += Number(b.finalPrice) || 0;
         break;
       case 'cancelled':
         cancelledCount++;
@@ -454,8 +450,6 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
     }
   });
 
-  const averageOrderValue =
-    completedCount > 0 ? (completedRevenue / completedCount) : null;
   const averageDurationMinutes =
     totalOrders > 0 ? Math.round(totalDurationMinutes / totalOrders) : 0;
 
@@ -522,8 +516,8 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
 
   const bookings = await Booking.find(bookingQuery).lean();
 
-  let grossBookedRevenue = 0;
-  let completedRevenue = 0;
+  let grossBookedCents = 0;
+  const { completed, revenue: completedRevenue } = getCompletedFinancials<IBooking>(bookings);
   let totalDiscountsGiven = 0;
   let totalCouponDiscounts = 0;
 
@@ -541,15 +535,14 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
     const discount = Number(b.discount) || 0;
 
     if (b.status !== 'cancelled') {
-      grossBookedRevenue += finalPrice;
+      grossBookedCents += toCents(finalPrice);
     }
 
     if (b.status === 'completed') {
-      completedRevenue += finalPrice;
       totalDiscountsGiven += toCents(discount) + toCents(readInvoiceAdjustment(b.metadata).discount);
 
       if (b.couponSnapshot?.actualDiscountAmount) {
-        totalCouponDiscounts += Number(b.couponSnapshot.actualDiscountAmount) || 0;
+        totalCouponDiscounts += toCents(Number(b.couponSnapshot.actualDiscountAmount) || 0);
       }
 
       // By Service
@@ -598,10 +591,10 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
     summary: {
       completedRevenue,
       netRevenue,
-      grossBookedRevenue,
+      grossBookedRevenue: grossBookedCents / 100,
       totalDiscountsGiven: totalDiscountsGiven / 100,
-      totalCouponDiscounts,
-      completedOrdersCount: bookings.filter((b) => b.status === 'completed').length,
+      totalCouponDiscounts: totalCouponDiscounts / 100,
+      completedOrdersCount: completed.length,
     },
     revenueByService,
     revenueByGovernorate,
@@ -1201,14 +1194,15 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
   const range = parseDateFilter(filter);
   const bookingQuery = buildBookingDateQuery(range);
 
-  const [totalCustomers, newCustomersInPeriod, bookings, expenses] = await Promise.all([
+  const [totalCustomers, newCustomersInPeriod, bookings, operatingEntries] = await Promise.all([
     User.countDocuments({ isDeleted: { $ne: true } }),
     User.countDocuments({
       isDeleted: { $ne: true },
       createdAt: { $gte: range.start, $lte: range.end },
     }),
     Booking.find(bookingQuery).lean(),
-    prisma.operatingExpense.aggregate({
+    prisma.operatingExpense.groupBy({
+      by: ['kind'],
       where: { date: { gte: range.startStr, lte: range.endStr } },
       _sum: { amountCents: true },
     }),
@@ -1229,7 +1223,8 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
     return sum;
   }, { standardDiscount: 0, manualDiscount: 0, addition: 0 });
   const revenueCents = toCents(completedRevenue);
-  const expenseCents = expenses._sum.amountCents ?? 0;
+  const expenseCents = operatingEntries.find(entry => entry.kind === 'expense')?._sum.amountCents ?? 0;
+  const incomeCents = operatingEntries.find(entry => entry.kind === 'income')?._sum.amountCents ?? 0;
   let cancelledOrders = 0;
 
   const serviceCounts: Record<string, number> = {};
@@ -1322,7 +1317,8 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
       invoiceDiscounts: (totals.standardDiscount + totals.manualDiscount) / 100,
       recognizedRevenue: completedRevenue,
       expenses: expenseCents / 100,
-      netAfterExpenses: (revenueCents - expenseCents) / 100,
+      otherIncome: incomeCents / 100,
+      netAfterExpenses: (revenueCents + incomeCents - expenseCents) / 100,
     },
     averageOrderValue,
     hasEligibleOrders: completedOrders > 0,
