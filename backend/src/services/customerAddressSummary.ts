@@ -6,6 +6,9 @@ type AddressFields = {
   city?: string;
   cityNameSnapshot?: string;
   area?: string;
+  building?: string | null;
+  floor?: string | null;
+  apartment?: string | null;
   createdAt?: Date | string;
 };
 
@@ -14,7 +17,12 @@ export function summarizeCustomerAddress(address?: AddressFields) {
   const governorate = address.governorateNameSnapshot || address.governorate || '';
   const city = address.cityNameSnapshot || address.city || '';
   const area = address.area || '';
-  return governorate || city || area ? { governorate, city, area } : null;
+  return governorate || city || area ? {
+    governorate, city, area,
+    building: address.building || '',
+    floor: address.floor || '',
+    apartment: address.apartment || '',
+  } : null;
 }
 
 export function latestLegacyAddress(addresses?: AddressFields[]) {
@@ -30,7 +38,21 @@ export async function getLatestSavedAddresses(customerIds: string[]) {
     where: { customerId: { in: customerIds } },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     distinct: ['customerId'],
-    select: { customerId: true, governorateNameSnapshot: true, cityNameSnapshot: true, area: true },
+    select: { customerId: true, governorateNameSnapshot: true, cityNameSnapshot: true, area: true,
+      building: true, floor: true, apartment: true },
   });
   return new Map(addresses.map(address => [address.customerId!, summarizeCustomerAddress(address)]));
+}
+
+export async function getLatestLinkedBookingAddresses(customerIds: string[]) {
+  if (!customerIds.length) return new Map<string, ReturnType<typeof summarizeCustomerAddress>>();
+  const bookings = await prisma.booking.findMany({
+    where: { customerId: { in: customerIds }, NOT: { address: { equals: {} } } },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    distinct: ['customerId'],
+    select: { customerId: true, address: true },
+  });
+  return new Map(bookings.map(booking => [
+    booking.customerId!, summarizeCustomerAddress(booking.address as AddressFields),
+  ]));
 }

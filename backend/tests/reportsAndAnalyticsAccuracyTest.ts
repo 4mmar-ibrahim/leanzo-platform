@@ -533,6 +533,17 @@ async function run() {
     // Test Group 5: Detailed Reports Endpoints
     // ----------------------------------------------------
     console.log('\n--- Test Group 5: Customers, Services, Areas, Coupons & Bookings Reports ---');
+    await prisma.user.update({ where: { id: seededCustomerIds[2] }, data: { addresses: [] } });
+    await prisma.booking.update({
+      where: { id: bookingsToCreate[0].id },
+      data: { serviceSnapshot: { ...bookingsToCreate[0].serviceSnapshot, services: [
+        { serviceId: bookingsToCreate[0].serviceId, title: 'غسيل بخار VIP', category: 'car', itemTotal: 150 },
+        { serviceId: 'qa-report-second-service', title: 'خدمة اختبار إضافية', category: 'home', itemTotal: 50 },
+      ] } },
+    });
+    const futureCoupon = await prisma.coupon.create({ data: {
+      code: `${testPrefix}-future`, discountValue: 10, startDate: '2099-01-01', endDate: '2099-02-01',
+    } });
 
     const [custRes, servRes, areaRes, coupRes, bookRes] = await Promise.all([
       api('/api/reports/customers?period=today', {
@@ -583,20 +594,38 @@ async function run() {
         .every(customer => customer?.latestAddress?.area === 'آخر عنوان مضاف') &&
       customerProfile.body.data.addresses[0].isDefault,
     'Customer search, profile and reports show the newest entered address and preserve the booking default');
+    const bookingOnlyCustomer = custRes.body.data.customersList.find((customer: any) => customer.id === seededCustomerIds[2]);
+    assert(bookingOnlyCustomer.latestAddress?.area === 'فيكتوريا' && bookingOnlyCustomer.city === 'سموحة',
+      'Customer report uses the actual linked booking address when the address book is empty');
 
     assert(servRes.status === 200, 'GET /api/reports/services returned HTTP 200');
     assert(servRes.body.data.allServices.length > 0, 'All services statistics returned');
     assert(servRes.body.data.mostRequested.length > 0, 'Most requested services calculated');
+    assert(servRes.body.data.allServices.find((service: any) => service.id === 'qa-report-second-service')?.revenue === 50,
+      'Services report attributes the correct share to the second service in a composite order');
+    const compositeRevenue = await api('/api/reports/revenue?period=today', { headers: reportingHeaders });
+    assert(compositeRevenue.body.data.revenueByService.reduce((sum: number, service: any) => sum + service.revenue, 0) === 1400 &&
+      compositeRevenue.body.data.revenueByService.find((service: any) => service.id === 'qa-report-second-service')?.revenue === 50,
+    'Revenue breakdown allocates composite orders without double counting the invoice');
 
     assert(areaRes.status === 200, 'GET /api/reports/areas returned HTTP 200');
     assert(areaRes.body.data.areasList.length > 0, 'Areas report returned with orders per area');
+    const savedArea = areaRes.body.data.areasList.find((area: any) => area.name === 'محافظة اختبار');
+    assert(savedArea?.customersCount === 1 && savedArea.active === null,
+      'Areas report counts the latest saved customer address without inventing coverage');
 
     assert(coupRes.status === 200, 'GET /api/reports/coupons returned HTTP 200');
     assert(typeof coupRes.body.data.summary.totalCoupons === 'number', 'Coupons summary returned');
+    const couponRow = coupRes.body.data.couponsList.find((coupon: any) => coupon.code === futureCoupon.code);
+    await prisma.coupon.delete({ where: { id: futureCoupon.id } });
+    assert(couponRow?.state === 'scheduled', 'A future coupon is shown as not yet started');
 
     assert(bookRes.status === 200, 'GET /api/reports/bookings returned HTTP 200');
     assert(bookRes.body.data.bookingsByDay.length === 7, 'Bookings by day of week returned 7 days');
     assert(bookRes.body.data.busySlots.length > 0, 'Peak busy slots identified');
+    assert(bookRes.body.data.bookingsByDay.reduce((sum: number, day: any) => sum + day.count, 0) ===
+      bookRes.body.data.summary.totalBookings && bookRes.body.data.busySlots.every((slot: any) => /^\d{2}:\d{2}$/.test(slot.slot)),
+    'Booking day counts reconcile and time slots use canonical start times');
 
     // ----------------------------------------------------
     // Test Group 6: Live Freshness & Mutation Sensitivity

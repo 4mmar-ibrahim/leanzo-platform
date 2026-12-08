@@ -7,6 +7,7 @@
 
 import { Order } from '@/types';
 import { formatTimeTo12Hour } from './timeUtils';
+import { escapeReportMarkup } from './reportExport';
 
 /**
  * Triggers printing of an HTML string inside a dedicated hidden iframe.
@@ -380,7 +381,7 @@ export function generateOfficialReportHtml(options: {
     <table class="data-table">
       <thead>
         <tr>
-          ${tableHeaders.map((h) => `<th>${h}</th>`).join('')}
+          ${tableHeaders.map((h) => `<th>${escapeReportMarkup(h)}</th>`).join('')}
         </tr>
       </thead>
       <tbody>
@@ -390,7 +391,7 @@ export function generateOfficialReportHtml(options: {
                 .map(
                   (row) => `
               <tr>
-                ${row.map((cell) => `<td>${cell !== null && cell !== undefined ? cell : '-'}</td>`).join('')}
+                ${row.map((cell) => `<td>${escapeReportMarkup(cell ?? '-')}</td>`).join('')}
               </tr>
             `
                 )

@@ -7,9 +7,9 @@ import { Coupon } from '../models/Coupon.js';
 import { CouponUsage } from '../models/CouponUsage.js';
 import { Technician } from '../models/Technician.js';
 import { parseTimeToMinutes } from '../utils/timeFormat.js';
-import { getCairoDateFromDate } from './availabilityService.js';
+import { getCairoDateFromDate, minutesToTimeString, timeStringToMinutes } from './availabilityService.js';
 import { readInvoiceAdjustment, toCents } from '../utils/bookingMoney.js';
-import { getLatestSavedAddresses, latestLegacyAddress } from './customerAddressSummary.js';
+import { getLatestLinkedBookingAddresses, getLatestSavedAddresses, latestLegacyAddress } from './customerAddressSummary.js';
 
 export type ReportPeriod =
   | 'today'
@@ -173,6 +173,10 @@ function buildBookingDateQuery(range: Pick<ParsedDateRange, 'startStr' | 'endStr
   return { date: { $gte: range.startStr, $lte: range.endStr } };
 }
 
+function isReportServiceActive(service: { active?: boolean | null; available?: boolean; isArchived?: boolean }) {
+  return service.active !== false && service.available !== false && service.isArchived !== true;
+}
+
 async function getCustomerAcquisition(range: ParsedDateRange) {
   const groups = await prisma.user.groupBy({
     by: ['acquisitionSource'],
@@ -207,6 +211,32 @@ function getCompletedFinancials<T extends Pick<IBooking, 'status' | 'finalPrice'
   const completed = bookings.filter((booking) => booking.status === 'completed');
   const revenue = completed.reduce((sum, booking) => sum + toCents(Number(booking.finalPrice) || 0), 0) / 100;
   return { completed, revenue, average: completed.length ? revenue / completed.length : null };
+}
+
+function serviceRevenueByBooking(booking: IBooking) {
+  const cents = toCents(Number(booking.finalPrice) || 0);
+  const snapshot = booking.serviceSnapshot as (typeof booking.serviceSnapshot & {
+    services?: { serviceId: string; title?: string; category?: string; itemTotal: number }[];
+  });
+  const items = snapshot?.services;
+  if (!Array.isArray(items) || items.length < 2 ||
+      !items.every(item => item?.serviceId && Number.isFinite(item.itemTotal) && item.itemTotal >= 0)) {
+    return [{ id: booking.serviceId || 'srv-unknown', title: snapshot?.title, category: booking.category, cents }];
+  }
+  const totalWeight = items.reduce((sum, item) => sum + toCents(item.itemTotal), 0);
+  const parts = new Map<string, { id: string; title?: string; category?: string; cents: number }>();
+  let weight = 0;
+  let allocated = 0;
+  items.forEach((item, index) => {
+    weight += toCents(item.itemTotal);
+    const cumulative = index === items.length - 1 ? cents :
+      Math.round(cents * (totalWeight ? weight / totalWeight : (index + 1) / items.length));
+    const prior = parts.get(item.serviceId);
+    parts.set(item.serviceId, { id: item.serviceId, title: item.title, category: item.category,
+      cents: (prior?.cents ?? 0) + cumulative - allocated });
+    allocated = cumulative;
+  });
+  return [...parts.values()];
 }
 
 // ==========================================
@@ -304,14 +334,18 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
 
   const totalCustomers = allCustomers.length;
 
-  // Active in period: customers who have placed at least 1 booking in the current period
-  const activeCustomerPhones = new Set<string>();
+  const registeredIds = new Set(allCustomers.map(customer => String(customer._id)));
+  const completedByCustomer = new Map<string, number>();
+  const activeCustomerIds = new Set<string>();
   const customerServiceFreq: Record<string, number> = {};
   const customerGovernorateFreq: Record<string, number> = {};
 
   bookings.forEach((b) => {
-    if (b.customerPhone) {
-      activeCustomerPhones.add(b.customerPhone.trim());
+    if (b.customerId && registeredIds.has(b.customerId)) {
+      activeCustomerIds.add(b.customerId);
+      if (b.status === 'completed') {
+        completedByCustomer.set(b.customerId, (completedByCustomer.get(b.customerId) ?? 0) + 1);
+      }
     }
     const sTitle = b.serviceSnapshot?.title || 'خدمة عامة';
     customerServiceFreq[sTitle] = (customerServiceFreq[sTitle] || 0) + 1;
@@ -320,20 +354,12 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
     customerGovernorateFreq[gov] = (customerGovernorateFreq[gov] || 0) + 1;
   });
 
-  const activeInPeriodCount = activeCustomerPhones.size;
+  const activeInPeriodCount = activeCustomerIds.size;
   const inactiveInPeriodCount = Math.max(0, totalCustomers - activeInPeriodCount);
 
-  // Return rate: customers with > 1 completed booking
-  let returningCustomersCount = 0;
-  let totalCustomerCompletedOrders = 0;
-
-  allCustomers.forEach((c) => {
-    const ordersCount = c.ordersCount || 0;
-    totalCustomerCompletedOrders += ordersCount;
-    if (ordersCount > 1) {
-      returningCustomersCount++;
-    }
-  });
+  const completedCounts = [...completedByCustomer.values()];
+  const returningCustomersCount = completedCounts.filter(count => count > 1).length;
+  const totalCustomerCompletedOrders = completedCounts.reduce((sum, count) => sum + count, 0);
 
   const returnRate =
     totalCustomers > 0
@@ -355,9 +381,17 @@ export async function getCustomersReport(filter: ReportFilter = {}) {
     .sort((a, b) => b.count - a.count);
 
   // List of customers mapped with fresh stats
-  const latestAddresses = await getLatestSavedAddresses(allCustomers.map(customer => String(customer._id)));
-  const customersList = allCustomers.map((c) => {
-    const latestAddress = latestAddresses.get(String(c._id)) ?? latestLegacyAddress(c.addresses);
+  const customerAddresses = allCustomers.map(customer => ({
+    customer,
+    id: String(customer._id),
+    legacyAddress: latestLegacyAddress(customer.addresses),
+  }));
+  const latestAddresses = await getLatestSavedAddresses(customerAddresses.map(entry => entry.id));
+  const bookingAddresses = await getLatestLinkedBookingAddresses(customerAddresses
+    .filter(entry => !latestAddresses.get(entry.id) && !entry.legacyAddress)
+    .map(entry => entry.id));
+  const customersList = customerAddresses.map(({ customer: c, id, legacyAddress }) => {
+    const latestAddress = latestAddresses.get(id) ?? legacyAddress ?? bookingAddresses.get(id) ?? null;
     return {
       id: c._id.toString(),
       name: c.name,
@@ -417,7 +451,7 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
   const completedCount = completed.length;
 
   const ordersByServiceMap: Record<string, { title: string; count: number; revenue: number }> = {};
-  const ordersByCategoryMap: Record<string, number> = { car: 0, home: 0 };
+  const ordersByCategoryMap: Record<string, number> = { car: 0, home: 0, mixed: 0 };
   const ordersByGovernorateMap: Record<string, number> = {};
   const ordersTimelineMap: Record<string, { count: number; completedRevenue: number }> = {};
 
@@ -454,11 +488,11 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
     }
 
     // By category
-    const cat = b.category === 'home' ? 'home' : 'car';
+    const cat = ['car', 'home', 'mixed'].includes(b.category) ? b.category : 'unknown';
     ordersByCategoryMap[cat] = (ordersByCategoryMap[cat] || 0) + 1;
 
     // By governorate
-    const gov = b.address?.governorate || 'القاهرة';
+    const gov = b.address?.governorateNameSnapshot || b.address?.governorate || 'غير محدد';
     ordersByGovernorateMap[gov] = (ordersByGovernorateMap[gov] || 0) + 1;
 
     // By date string
@@ -499,7 +533,7 @@ export async function getOrdersReport(filter: ReportFilter = {}) {
     basePrice: b.basePrice || 0,
     discount: b.discount || 0,
     finalPrice: b.finalPrice || 0,
-    governorate: b.address?.governorate || 'القاهرة',
+    governorate: b.address?.governorateNameSnapshot || b.address?.governorate || 'غير محدد',
     city: b.address?.city || '',
     technicianName: b.technician?.name || '',
     createdAt: b.createdAt,
@@ -568,16 +602,14 @@ export async function getRevenueReport(filter: ReportFilter = {}) {
       }
 
       // By Service
-      const sId = b.serviceId || 'srv-gen';
-      const sTitle = b.serviceSnapshot?.title || 'خدمة كلينزو';
-      if (!revenueByServiceMap[sId]) {
-        revenueByServiceMap[sId] = { title: sTitle, count: 0, revenue: 0 };
+      for (const service of serviceRevenueByBooking(b)) {
+        const row = revenueByServiceMap[service.id] ??= { title: service.title || 'خدمة كلينزو', count: 0, revenue: 0 };
+        row.count++;
+        row.revenue = (toCents(row.revenue) + service.cents) / 100;
       }
-      revenueByServiceMap[sId].count++;
-      revenueByServiceMap[sId].revenue += finalPrice;
 
       // By Governorate
-      const gov = b.address?.governorate || 'القاهرة';
+      const gov = b.address?.governorateNameSnapshot || b.address?.governorate || 'غير محدد';
       revenueByGovernorateMap[gov] = (revenueByGovernorateMap[gov] || 0) + finalPrice;
 
       // Payment Method
@@ -652,7 +684,7 @@ export async function getServicesReport(filter: ReportFilter = {}) {
   > = {};
 
   services.forEach((s) => {
-    const isServiceActive = (s as any).active ?? (s.available !== false && !s.isArchived);
+    const isServiceActive = isReportServiceActive(s);
     serviceStatsMap[s.id] = {
       id: s.id,
       title: s.title,
@@ -666,23 +698,22 @@ export async function getServicesReport(filter: ReportFilter = {}) {
   });
 
   bookings.forEach((b) => {
-    const sId = b.serviceId;
-    if (!serviceStatsMap[sId]) {
-      serviceStatsMap[sId] = {
-        id: sId,
-        title: b.serviceSnapshot?.title || sId,
-        category: b.category || 'car',
+    for (const service of serviceRevenueByBooking(b)) {
+      const row = serviceStatsMap[service.id] ??= {
+        id: service.id,
+        title: service.title || service.id,
+        category: service.category || 'unknown',
         price: b.serviceSnapshot?.price || 0,
-        active: true,
+        active: false,
         bookingsCount: 0,
         completedCount: 0,
         revenue: 0,
       };
-    }
-    serviceStatsMap[sId].bookingsCount++;
-    if (b.status === 'completed') {
-      serviceStatsMap[sId].completedCount++;
-      serviceStatsMap[sId].revenue += Number(b.finalPrice) || 0;
+      row.bookingsCount++;
+      if (b.status === 'completed') {
+        row.completedCount++;
+        row.revenue = (toCents(row.revenue) + service.cents) / 100;
+      }
     }
   });
 
@@ -732,7 +763,7 @@ export async function getServicesReport(filter: ReportFilter = {}) {
     averageOrderValue: item.completedCount > 0 ? (item.revenue / item.completedCount) : null,
   }));
 
-  const activeServicesCount = services.filter((s) => (s as any).active ?? (s.available !== false && !s.isArchived)).length;
+  const activeServicesCount = services.filter(isReportServiceActive).length;
   const inactiveServicesCount = services.length - activeServicesCount;
 
   // Top and least requested services
@@ -785,7 +816,7 @@ export async function getAreasReport(filter: ReportFilter = {}) {
       id: string;
       name: string;
       nameEn: string;
-      active: boolean;
+      active: boolean | null;
       citiesCount: number;
       customersCount: number;
       ordersCount: number;
@@ -808,34 +839,24 @@ export async function getAreasReport(filter: ReportFilter = {}) {
     };
   });
 
-  // Count customers per governorate
+  const ensureArea = (gov: string) => areaMap[gov] ??= {
+    id: gov, name: gov, nameEn: gov, active: null, citiesCount: 0,
+    customersCount: 0, ordersCount: 0, completedOrders: 0, revenue: 0,
+  };
+  const savedAreas = await getLatestSavedAddresses(customers.map(customer => String(customer._id)));
   customers.forEach((c) => {
-    const gov = c.addresses?.[0]?.governorate;
-    if (gov && areaMap[gov]) {
-      areaMap[gov].customersCount++;
-    }
+    const address = savedAreas.get(String(c._id)) ?? latestLegacyAddress(c.addresses);
+    ensureArea(address?.governorate || 'غير محدد').customersCount++;
   });
 
   // Count bookings & revenue per governorate
   bookings.forEach((b) => {
-    const gov = b.address?.governorate || 'القاهرة';
-    if (!areaMap[gov]) {
-      areaMap[gov] = {
-        id: gov,
-        name: gov,
-        nameEn: gov,
-        active: true,
-        citiesCount: 1,
-        customersCount: 0,
-        ordersCount: 0,
-        completedOrders: 0,
-        revenue: 0,
-      };
-    }
-    areaMap[gov].ordersCount++;
+    const gov = b.address?.governorateNameSnapshot || b.address?.governorate || 'غير محدد';
+    const area = ensureArea(gov);
+    area.ordersCount++;
     if (b.status === 'completed') {
-      areaMap[gov].completedOrders++;
-      areaMap[gov].revenue += Number(b.finalPrice) || 0;
+      area.completedOrders++;
+      area.revenue += Number(b.finalPrice) || 0;
     }
   });
 
@@ -875,16 +896,24 @@ export async function getCouponsReport(filter: ReportFilter = {}) {
     { code: string; redemptionsCount: number; totalDiscountValue: number }
   > = {};
 
+  const couponState = (c: typeof coupons[number]) => {
+    if (c.endDate < todayStr) return 'expired';
+    if (c.status !== 'active') return 'inactive';
+    if (c.startDate > todayStr) return 'scheduled';
+    if (c.currentUsageCount >= c.totalUsageLimit) return 'exhausted';
+    return 'active';
+  };
   coupons.forEach((c) => {
-    if (c.status === 'active' && c.endDate >= todayStr && c.currentUsageCount < c.totalUsageLimit) {
+    const state = couponState(c);
+    if (state === 'active') {
       activeCouponsCount++;
-    } else {
+    } else if (state === 'expired') {
       expiredCouponsCount++;
     }
 
     usageByCouponMap[c.code] = {
       code: c.code,
-      redemptionsCount: c.currentUsageCount || 0,
+      redemptionsCount: 0,
       totalDiscountValue: 0,
     };
   });
@@ -903,6 +932,7 @@ export async function getCouponsReport(filter: ReportFilter = {}) {
         totalDiscountValue: 0,
       };
     }
+    usageByCouponMap[u.couponCode].redemptionsCount++;
     usageByCouponMap[u.couponCode].totalDiscountValue += amount;
   });
 
@@ -927,11 +957,12 @@ export async function getCouponsReport(filter: ReportFilter = {}) {
       discountType: c.discountType,
       discountValue: c.discountValue,
       currentUsageCount: c.currentUsageCount || 0,
-      totalUsageLimit: c.totalUsageLimit || 100,
+      totalUsageLimit: c.totalUsageLimit,
       startDate: c.startDate,
       endDate: c.endDate,
       status: c.status,
       isExpired: c.endDate < todayStr,
+      state: couponState(c),
     })),
   };
 }
@@ -962,8 +993,12 @@ export async function getBookingsReport(filter: ReportFilter = {}) {
     }
 
     // Time slot analysis
-    const timeSlot = b.timeSlotStart || (b.time ? b.time.split(' ')[0] : '10:00');
-    hourMap[timeSlot] = (hourMap[timeSlot] || 0) + 1;
+    const start = b.scheduledStart || b.timeSlotStart || b.time;
+    const minutes = start && /^\s*\d{1,2}:[0-5]\d/.test(start) ? timeStringToMinutes(start) : NaN;
+    if (Number.isFinite(minutes) && minutes >= 0 && minutes < 1440) {
+      const slot = minutesToTimeString(minutes);
+      hourMap[slot] = (hourMap[slot] || 0) + 1;
+    }
   });
 
   const daysLabel = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];

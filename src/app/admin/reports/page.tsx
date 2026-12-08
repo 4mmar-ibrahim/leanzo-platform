@@ -32,8 +32,10 @@ import {
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { apiPost } from '@/lib/api';
 import { Dialog } from '@/components/ui/Dialog';
+import { downloadReportTable } from '@/lib/reportExport';
 import { CustomerAcquisition } from '@/components/admin/CustomerAcquisition';
 import { customerChannelLabels, customerRegistrationKey, customerRegistrationLabels } from '@/lib/customerOrigins';
+import { getCategoryDisplayName } from '@/lib/services/categoryUtils';
 import { ClearStatsButton } from '@/components/admin/ClearStatsButton';
 import { useAdminStore } from '@/store/useAdminStore';
 import { hasPermission } from '@/lib/permissions';
@@ -67,6 +69,24 @@ const financialMetrics = [
 type FinancialSummary = Record<(typeof financialMetrics)[number][0], number>;
 type ExpenseDraft = { id: string; date: string; amount: string; category: string; note: string; kind: 'expense' | 'income' };
 const formatMoney = (value: number) => value.toLocaleString('ar-EG', { maximumFractionDigits: 2 });
+const couponLabels: Record<string, string> = {
+  active: 'نشط', inactive: 'معطل', scheduled: 'لم يبدأ', exhausted: 'مستنفد', expired: 'منتهي',
+};
+const subscriptionLabels: Record<string, string> = {
+  active: 'نشط', completed: 'مكتمل', expired: 'منتهي', cancelled: 'ملغي', paused: 'موقوف مؤقتًا', pending: 'قيد المراجعة',
+};
+function formatCustomerAddress(customer: {
+  governorate?: string; city?: string;
+  latestAddress?: { area?: string; building?: string; floor?: string; apartment?: string } | null;
+}) {
+  const address = customer.latestAddress;
+  return [
+    customer.governorate, customer.city, address?.area,
+    address?.building && `مبنى ${address.building}`,
+    address?.floor && `الدور ${address.floor}`,
+    address?.apartment && `شقة ${address.apartment}`,
+  ].filter(Boolean).join('، ') || 'العنوان غير مسجل';
+}
 
 export default function AdminReportsPage() {
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
@@ -102,6 +122,13 @@ export default function AdminReportsPage() {
   const visibleCustomers = (reportData?.customersList ?? []).filter((customer: any) =>
     (registrationFilter === 'all' || customerRegistrationKey(customer.createdVia) === registrationFilter) &&
     (!searchQuery || customer.name.includes(searchQuery) || customer.phone.includes(searchQuery))
+  );
+  const visibleOrders = (reportData?.ordersList ?? []).filter((order: any) =>
+    !searchQuery || [order.id, order.customerName, order.serviceTitle].some(value => value?.includes(searchQuery))
+  );
+  const visibleSubscriptions = (reportData?.subscriptionsList ?? []).filter((subscription: any) =>
+    !searchQuery || [subscription.id, subscription.customerName, subscription.customerPhone, subscription.planName, subscription.serviceTitle]
+      .some(value => value?.toLowerCase().includes(searchQuery.toLowerCase()))
   );
 
   const fetchReport = useCallback(async () => {
@@ -173,188 +200,188 @@ export default function AdminReportsPage() {
   // Export functionality
   const handleExport = (format: 'csv' | 'excel' | 'print') => {
     if (isLoading || !reportData) return;
+    let reportTitle = 'تقرير تشغيلي موحد';
+    let tableHeaders: string[] = [];
+    let tableRows: Array<Array<string | number>> = [];
+    let summaryCards: Array<{ label: string; value: string | number; note?: string }> = [];
+
+    const sum = reportData?.summary || {};
+    if (sum.totalOrders !== undefined || sum.totalRevenue !== undefined) {
+      summaryCards = [
+        { label: 'إجمالي الطلبات', value: sum.totalOrders ?? 0 },
+        { label: 'الطلبات المكتملة', value: sum.completedOrders ?? sum.completedCount ?? 0, note: sum.completionRate == null ? undefined : `${sum.completionRate}% نسبة الإنجاز` },
+        { label: 'إجمالي الإيرادات', value: `${(sum.completedRevenue ?? sum.totalRevenue ?? 0).toLocaleString()} ج.م` },
+        { label: 'متوسط قيمة الطلب', value: sum.averageOrderValue == null ? 'لا توجد بيانات' : `${Number(sum.averageOrderValue).toLocaleString()} ج.م` },
+      ];
+    }
+
+    const statusMap: Record<string, string> = {
+      completed: 'مكتمل بنجاح',
+      confirmed: 'مؤكد',
+      pending: 'قيد المراجعة',
+      in_progress: 'قيد التنفيذ',
+      assigned: 'تم تعيين فني',
+      cancelled: 'ملغي',
+    };
+
+    if (activeTab === 'orders') {
+      reportTitle = 'تقرير إحصائيات المبيعات والطلبات التشغيلية';
+      tableHeaders = ['رقم الطلب', 'اسم العميل', 'رقم الهاتف', 'الخدمة المطلوبة', 'القطاع', 'الموعد', 'المحافظة', 'القيمة الصافية', 'الحالة'];
+      tableRows = visibleOrders.map((o: any) => [
+        o.id,
+        o.customerName || 'عميل كلينزو',
+        o.customerPhone || '-',
+        o.serviceTitle || '-',
+        o.category === 'mixed' ? 'سيارات ومنازل' : getCategoryDisplayName(o.category),
+        `${o.date || ''} ${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''}`,
+        o.governorate || '-',
+        `${o.finalPrice ?? o.price ?? 0} ج.م`,
+        statusMap[o.status] || o.status,
+      ]);
+    } else if (activeTab === 'customers') {
+      reportTitle = 'تقرير قاعدة بيانات وسجلات العملاء';
+      tableHeaders = ['اسم العميل', 'رقم الهاتف', 'المحافظة والمدينة', 'عدد الطلبات', 'إجمالي الإنفاق', 'الحالة', 'طريقة إنشاء الحساب', 'القناة'];
+      tableRows = visibleCustomers.map((c: any) => [
+        c.name || 'عميل',
+        c.phone || '-',
+        formatCustomerAddress(c),
+        c.ordersCount || 0,
+        `${(c.totalSpent || 0).toLocaleString()} ج.م`,
+        c.status === 'active' ? 'نشط' : 'محظور',
+        customerRegistrationLabels[customerRegistrationKey(c.createdVia)],
+        customerChannelLabels[c.source] ?? customerChannelLabels.unknown,
+      ]);
+    } else if (activeTab === 'revenue') {
+      reportTitle = 'تقرير الأداء المالي والإيرادات المحققة';
+      tableHeaders = ['الخدمة / القطاع', 'عدد الطلبات المنفذة', 'الإيراد الإجمالي المحقق', 'النسبة من الإجمالي'];
+      const totalRev = (reportData?.revenueByService || []).reduce((acc: number, curr: any) => acc + (curr.revenue || 0), 0) || 1;
+      tableRows = (reportData?.revenueByService || []).map((s: any) => [
+        s.title || 'خدمة',
+        s.count || 0,
+        `${(s.revenue || 0).toLocaleString()} ج.م`,
+        `${Math.round(((s.revenue || 0) / totalRev) * 100)}%`,
+      ]);
+    } else if (activeTab === 'services') {
+      reportTitle = 'تقرير أداء الخدمات والباقات الأكثر طلباً';
+      tableHeaders = ['اسم الخدمة', 'القطاع', 'السعر', 'إجمالي الحجوزات', 'المكتمل', 'الإيراد المحقق', 'متوسط الطلب', 'الحالة'];
+      tableRows = (reportData?.allServices || []).map((s: any) => [
+        s.title || '-',
+        getCategoryDisplayName(s.category),
+        `${s.price || 0} ج.م`,
+        s.bookingsCount || 0,
+        s.completedCount || 0,
+        s.averageOrderValue !== null && s.averageOrderValue !== undefined
+          ? `${Number(s.averageOrderValue).toLocaleString()} ج.م`
+          : 'لا توجد بيانات',
+        s.active ? 'نشطة ومتاحة' : 'معطلة',
+      ]);
+    } else if (activeTab === 'areas') {
+      reportTitle = 'تقرير التغطية الجغرافية والمناطق';
+      tableHeaders = ['المحافظة / النطاق', 'عدد المدن', 'عدد العملاء', 'إجمالي الطلبات', 'المكتمل', 'الإيراد المحقق', 'حالة النطاق'];
+      tableRows = (reportData?.areasList || []).map((a: any) => [
+        a.name || '-',
+        a.citiesCount || 0,
+        a.customersCount || 0,
+        a.ordersCount || 0,
+        a.completedOrders || 0,
+        `${(a.revenue || 0).toLocaleString()} ج.م`,
+        a.active == null ? 'غير مسجل' : a.active ? 'مغطاة ونشطة' : 'غير نشطة',
+      ]);
+    } else if (activeTab === 'coupons') {
+      reportTitle = 'تقرير قسائم الخصم والعروض الترويجية';
+      tableHeaders = ['كود الكوبون', 'نوع الخصم', 'القيمة', 'مرات الاستخدام', 'الحد الأقصى', 'الفترة', 'الحالة'];
+      tableRows = (reportData?.couponsList || []).map((c: any) => [
+        c.code || '-',
+        c.discountType === 'percentage' ? 'نسبة مئوية' : 'مبلغ ثابت',
+        c.discountType === 'percentage' ? `${c.discountValue}%` : `${c.discountValue} ج.م`,
+        c.currentUsageCount || 0,
+        c.totalUsageLimit ?? 'غير مسجل',
+        `${c.startDate || ''} إلى ${c.endDate || ''}`,
+        couponLabels[c.state] || 'غير محدد',
+      ]);
+    } else if (activeTab === 'bookings') {
+      reportTitle = 'تقرير كثافة وجدولة المواعيد والحجوزات';
+      tableHeaders = ['اليوم / الموعد', 'عدد الحجوزات المسجلة'];
+      tableRows = (reportData?.bookingsByDay || []).map((b: any) => [
+        b.dayName || '-',
+        b.count || 0,
+      ]);
+    } else if (activeTab === 'subscriptions') {
+      reportTitle = 'تقرير عقود واشتراكات كلينزو الدورية (Subscription Financial & Operations Report)';
+      tableHeaders = [
+        'رقم الاشتراك',
+        'اسم العميل',
+        'رقم الهاتف',
+        'الباقة / الخدمة',
+        'القطاع',
+        'القيمة التعاقدية',
+        'الزيارات المنفذة',
+        'فترة السريان',
+        'الحالة',
+        'التجديد',
+      ];
+      tableRows = visibleSubscriptions.map((s: any) => [
+        s.id,
+        s.customerName || 'عميل كلينزو',
+        s.customerPhone || '-',
+        `${s.planName || ''} (${s.serviceTitle || ''})`,
+        s.category === 'home' ? '🏠 منازل' : '🚗 سيارات',
+        `${(s.price || 0).toLocaleString()} ج.م`,
+        `${s.usedVisits || 0} من ${s.totalVisits || 0}`,
+        `${s.startDate || '-'} إلى ${s.endDate || '-'}`,
+        subscriptionLabels[s.status] || 'غير محدد',
+        s.renewedToId ? `مجدد (دورة ${s.renewalCycle || 1})` : 'غير مجدد',
+      ]);
+      summaryCards = [
+        { label: 'إجمالي الاشتراكات', value: sum.totalSubscriptions ?? 0 },
+        {
+          label: 'الاشتراكات النشطة',
+          value: sum.activeSubscriptions ?? 0,
+          note: `${sum.expiredSubscriptions || 0} منتهي • ${sum.cancelledSubscriptions || 0} ملغي`,
+        },
+        {
+          label: 'إجمالي إيراد الاشتراكات',
+          value: `${(sum.totalRevenue || sum.subscriptionRevenue || 0).toLocaleString()} ج.م`,
+        },
+        {
+          label: 'القيمة التعاقدية للنشطة',
+          value: `${(sum.activeSubscriptionValue || 0).toLocaleString()} ج.م`,
+        },
+        {
+          label: 'معدل التجديد الدوري',
+          value: `${sum.renewalRate || 0}%`,
+          note: `${sum.renewedSubscriptions || 0} اشتراك مجدد`,
+        },
+        {
+          label: 'الزيارات المنفذة',
+          value: `${sum.completedVisits || 0} من ${sum.totalVisits || 0}`,
+          note: `${sum.rescheduledVisits || 0} معاد جدولتها`,
+        },
+        {
+          label: 'كاش باك ناتج / مستخدم',
+          value: `${sum.cashbackGenerated || 0} / ${sum.cashbackUsed || 0} ج.م`,
+        },
+      ];
+    }
+
+    if (activeTab === 'revenue' && financials) {
+      summaryCards.push(...financialMetrics.map(([key, label]) => ({
+        label, value: `${formatMoney(financials[key])} ج.م`,
+      })));
+    }
+
+    const periodLabels: Record<string, string> = {
+      today: 'اليوم',
+      yesterday: 'أمس',
+      last_7_days: 'آخر 7 أيام',
+      last_30_days: 'آخر 30 يوماً',
+      this_month: 'هذا الشهر',
+      last_month: 'الشهر السابق',
+      this_year: 'هذا العام الحالي',
+      custom: `فترة مخصصة (${startDate || ''} إلى ${endDate || ''})`,
+    };
+
     if (format === 'print') {
-      let reportTitle = 'تقرير تشغيلي موحد';
-      let tableHeaders: string[] = [];
-      let tableRows: Array<Array<string | number>> = [];
-      let summaryCards: Array<{ label: string; value: string | number; note?: string }> = [];
-
-      const sum = reportData?.summary || {};
-      if (sum.totalOrders !== undefined || sum.totalRevenue !== undefined) {
-        summaryCards = [
-          { label: 'إجمالي الطلبات', value: sum.totalOrders ?? 0 },
-          { label: 'الطلبات المكتملة', value: sum.completedOrders ?? sum.completedCount ?? 0, note: sum.completionRate == null ? undefined : `${sum.completionRate}% نسبة الإنجاز` },
-          { label: 'إجمالي الإيرادات', value: `${(sum.completedRevenue ?? sum.totalRevenue ?? 0).toLocaleString()} ج.م` },
-          { label: 'متوسط قيمة الطلب', value: sum.averageOrderValue == null ? 'لا توجد بيانات' : `${Number(sum.averageOrderValue).toLocaleString()} ج.م` },
-        ];
-      }
-
-      const statusMap: Record<string, string> = {
-        completed: 'مكتمل بنجاح',
-        confirmed: 'مؤكد',
-        pending: 'قيد المراجعة',
-        in_progress: 'قيد التنفيذ',
-        assigned: 'تم تعيين فني',
-        cancelled: 'ملغي',
-      };
-
-      if (activeTab === 'orders') {
-        reportTitle = 'تقرير إحصائيات المبيعات والطلبات التشغيلية';
-        tableHeaders = ['رقم الطلب', 'اسم العميل', 'رقم الهاتف', 'الخدمة المطلوبة', 'القطاع', 'الموعد', 'المحافظة', 'القيمة الصافية', 'الحالة'];
-        tableRows = (reportData?.ordersList || []).map((o: any) => [
-          `#${String(o.id).slice(-6)}`,
-          o.customerName || 'عميل كلينزو',
-          o.customerPhone || '-',
-          o.serviceTitle || '-',
-          o.category === 'car' ? '🚗 سيارات' : '🏠 منازل',
-          `${o.date || ''} ${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''}`,
-          o.governorate || '-',
-          `${o.finalPrice ?? o.price ?? 0} ج.م`,
-          statusMap[o.status] || o.status,
-        ]);
-      } else if (activeTab === 'customers') {
-        reportTitle = 'تقرير قاعدة بيانات وسجلات العملاء';
-        tableHeaders = ['اسم العميل', 'رقم الهاتف', 'المحافظة والمدينة', 'عدد الطلبات', 'إجمالي الإنفاق', 'الحالة', 'طريقة إنشاء الحساب', 'القناة'];
-        tableRows = visibleCustomers.map((c: any) => [
-          c.name || 'عميل',
-          c.phone || '-',
-          [c.governorate, c.city, c.latestAddress?.area].filter(Boolean).join('، ') || 'غير مسجل',
-          c.ordersCount || 0,
-          `${(c.totalSpent || 0).toLocaleString()} ج.م`,
-          c.status === 'active' ? 'نشط' : 'محظور',
-          customerRegistrationLabels[customerRegistrationKey(c.createdVia)],
-          customerChannelLabels[c.source] ?? customerChannelLabels.unknown,
-        ]);
-      } else if (activeTab === 'revenue') {
-        reportTitle = 'تقرير الأداء المالي والإيرادات المحققة';
-        tableHeaders = ['الخدمة / القطاع', 'عدد الطلبات المنفذة', 'الإيراد الإجمالي المحقق', 'النسبة من الإجمالي'];
-        const totalRev = (reportData?.revenueByService || []).reduce((acc: number, curr: any) => acc + (curr.revenue || 0), 0) || 1;
-        tableRows = (reportData?.revenueByService || []).map((s: any) => [
-          s.title || 'خدمة',
-          s.count || 0,
-          `${(s.revenue || 0).toLocaleString()} ج.م`,
-          `${Math.round(((s.revenue || 0) / totalRev) * 100)}%`,
-        ]);
-      } else if (activeTab === 'services') {
-        reportTitle = 'تقرير أداء الخدمات والباقات الأكثر طلباً';
-        tableHeaders = ['اسم الخدمة', 'القطاع', 'السعر', 'إجمالي الحجوزات', 'المكتمل', 'الإيراد المحقق', 'متوسط الطلب', 'الحالة'];
-        tableRows = (reportData?.allServices || []).map((s: any) => [
-          s.title || '-',
-          s.category === 'car' ? '🚗 سيارات' : '🏠 منازل',
-          `${s.price || 0} ج.م`,
-          s.bookingsCount || 0,
-          s.completedCount || 0,
-          s.averageOrderValue !== null && s.averageOrderValue !== undefined
-            ? `${Number(s.averageOrderValue).toLocaleString()} ج.م`
-            : 'لا توجد بيانات',
-          s.active ? 'نشطة ومتاحة' : 'معطلة',
-        ]);
-      } else if (activeTab === 'areas') {
-        reportTitle = 'تقرير التغطية الجغرافية والمناطق';
-        tableHeaders = ['المحافظة / النطاق', 'عدد المدن', 'عدد العملاء', 'إجمالي الطلبات', 'المكتمل', 'الإيراد المحقق', 'حالة النطاق'];
-        tableRows = (reportData?.areasList || []).map((a: any) => [
-          a.name || '-',
-          a.citiesCount || 0,
-          a.customersCount || 0,
-          a.ordersCount || 0,
-          a.completedOrders || 0,
-          `${(a.revenue || 0).toLocaleString()} ج.م`,
-          a.active ? 'مغطاة ونشطة' : 'غير نشطة',
-        ]);
-      } else if (activeTab === 'coupons') {
-        reportTitle = 'تقرير قسائم الخصم والعروض الترويجية';
-        tableHeaders = ['كود الكوبون', 'نوع الخصم', 'القيمة', 'مرات الاستخدام', 'الحد الأقصى', 'الفترة', 'الحالة'];
-        tableRows = (reportData?.couponsList || []).map((c: any) => [
-          c.code || '-',
-          c.discountType === 'percentage' ? 'نسبة مئوية' : 'مبلغ ثابت',
-          c.discountType === 'percentage' ? `${c.discountValue}%` : `${c.discountValue} ج.م`,
-          c.currentUsageCount || 0,
-          c.totalUsageLimit || 'غير محدود',
-          `${c.startDate || ''} إلى ${c.endDate || ''}`,
-          c.status === 'active' ? 'نشط وفعال' : 'منتهي / معطل',
-        ]);
-      } else if (activeTab === 'bookings') {
-        reportTitle = 'تقرير كثافة وجدولة المواعيد والحجوزات';
-        tableHeaders = ['اليوم / الموعد', 'عدد الحجوزات المسجلة'];
-        tableRows = (reportData?.bookingsByDay || []).map((b: any) => [
-          b.dayName || '-',
-          b.count || 0,
-        ]);
-      } else if (activeTab === 'subscriptions') {
-        reportTitle = 'تقرير عقود واشتراكات كلينزو الدورية (Subscription Financial & Operations Report)';
-        tableHeaders = [
-          'رقم الاشتراك',
-          'اسم العميل',
-          'رقم الهاتف',
-          'الباقة / الخدمة',
-          'القطاع',
-          'القيمة التعاقدية',
-          'الزيارات المنفذة',
-          'فترة السريان',
-          'الحالة',
-          'التجديد',
-        ];
-        tableRows = (reportData?.subscriptionsList || []).map((s: any) => [
-          s.id,
-          s.customerName || 'عميل كلينزو',
-          s.customerPhone || '-',
-          `${s.planName || ''} (${s.serviceTitle || ''})`,
-          s.category === 'home' ? '🏠 منازل' : '🚗 سيارات',
-          `${(s.price || 0).toLocaleString()} ج.م`,
-          `${s.usedVisits || 0} من ${s.totalVisits || 0}`,
-          `${s.startDate || '-'} إلى ${s.endDate || '-'}`,
-          statusMap[s.status] || s.status,
-          s.renewedToId ? `مجدد (دورة ${s.renewalCycle || 1})` : 'غير مجدد',
-        ]);
-        summaryCards = [
-          { label: 'إجمالي الاشتراكات', value: sum.totalSubscriptions ?? 0 },
-          {
-            label: 'الاشتراكات النشطة',
-            value: sum.activeSubscriptions ?? 0,
-            note: `${sum.expiredSubscriptions || 0} منتهي • ${sum.cancelledSubscriptions || 0} ملغي`,
-          },
-          {
-            label: 'إجمالي إيراد الاشتراكات',
-            value: `${(sum.totalRevenue || sum.subscriptionRevenue || 0).toLocaleString()} ج.م`,
-          },
-          {
-            label: 'القيمة التعاقدية للنشطة',
-            value: `${(sum.activeSubscriptionValue || 0).toLocaleString()} ج.م`,
-          },
-          {
-            label: 'معدل التجديد الدوري',
-            value: `${sum.renewalRate || 0}%`,
-            note: `${sum.renewedSubscriptions || 0} اشتراك مجدد`,
-          },
-          {
-            label: 'الزيارات المنفذة',
-            value: `${sum.completedVisits || 0} من ${sum.totalVisits || 0}`,
-            note: `${sum.rescheduledVisits || 0} معاد جدولتها`,
-          },
-          {
-            label: 'كاش باك ناتج / مستخدم',
-            value: `${sum.cashbackGenerated || 0} / ${sum.cashbackUsed || 0} ج.م`,
-          },
-        ];
-      }
-
-      if (activeTab === 'revenue' && financials) {
-        summaryCards.push(...financialMetrics.map(([key, label]) => ({
-          label, value: `${formatMoney(financials[key])} ج.م`,
-        })));
-      }
-
-      const periodLabels: Record<string, string> = {
-        today: 'اليوم',
-        yesterday: 'أمس',
-        last_7_days: 'آخر 7 أيام',
-        last_30_days: 'آخر 30 يوماً',
-        this_month: 'هذا الشهر',
-        last_month: 'الشهر السابق',
-        this_year: 'هذا العام الحالي',
-        custom: `فترة مخصصة (${startDate || ''} إلى ${endDate || ''})`,
-      };
-
       const html = generateOfficialReportHtml({
         reportTitle,
         reportRef: `CLZ-REP-${Date.now().toString().slice(-6)}`,
@@ -370,66 +397,12 @@ export default function AdminReportsPage() {
       return;
     }
 
-    let csvContent = '\uFEFF'; // UTF-8 BOM for Arabic text in Excel
-    const timestamp = new Date().toISOString().split('T')[0];
-    const filename = `cleanzo-report-${activeTab}-${period}-${timestamp}.${format === 'csv' ? 'csv' : 'xls'}`;
-
-    if (activeTab === 'orders' && reportData?.ordersList) {
-      csvContent += 'رقم الطلب,اسم العميل,الهاتف,الخدمة,القطاع,التاريخ,الوقت,القيمة الصافية,المحافظة,الحالة\n';
-      reportData.ordersList.forEach((o: any) => {
-        csvContent += `"${o.id}","${o.customerName}","${o.customerPhone}","${o.serviceTitle}","${o.category === 'car' ? 'سيارات' : 'منازل'}","${o.date}","${o.time ? formatTimeTo12Hour(o.time, { locale: 'ar' }) : ''}","${o.finalPrice}","${o.governorate}","${o.status}"\n`;
-      });
-    } else if (activeTab === 'customers' && reportData?.customersList) {
-      csvContent += 'اسم العميل,الهاتف,البريد الإلكتروني,المحافظة,المدينة,عدد الطلبات,إجمالي الإنفاق,الحالة,طريقة إنشاء الحساب,القناة\n';
-      visibleCustomers.forEach((c: any) => {
-        csvContent += `"${c.name}","${c.phone}","${c.email || ''}","${c.governorate}","${c.city}","${c.ordersCount}","${c.totalSpent}","${c.status}","${customerRegistrationLabels[customerRegistrationKey(c.createdVia)]}","${customerChannelLabels[c.source] ?? customerChannelLabels.unknown}"\n`;
-      });
-    } else if (activeTab === 'revenue' && reportData?.revenueByService) {
-      csvContent += 'الخدمة,عدد الطلبات,الإيراد المحقق\n';
-      reportData.revenueByService.forEach((s: any) => {
-        csvContent += `"${s.title}","${s.count}","${s.revenue}"\n`;
-      });
-    } else if (activeTab === 'services' && reportData?.allServices) {
-      csvContent += 'الخدمة,القطاع,السعر,الحجوزات,المكتمل,الإيراد المحقق,متوسط الطلب,الحالة\n';
-      reportData.allServices.forEach((s: any) => {
-        csvContent += `"${s.title}","${s.category === 'car' ? 'سيارات' : 'منازل'}","${s.price}","${s.bookingsCount}","${s.completedCount}","${s.revenue}","${s.averageOrderValue}","${s.active ? 'نشط' : 'معطل'}"\n`;
-      });
-    } else if (activeTab === 'areas' && reportData?.areasList) {
-      csvContent += 'المحافظة / المنطقة,المدن,عدد العملاء,عدد الطلبات,الطلبات المكتملة,الإيرادات المحققة,الحالة\n';
-      reportData.areasList.forEach((a: any) => {
-        csvContent += `"${a.name}","${a.citiesCount}","${a.customersCount}","${a.ordersCount}","${a.completedOrders}","${a.revenue}","${a.active ? 'نشط' : 'معطل'}"\n`;
-      });
-    } else if (activeTab === 'coupons' && reportData?.couponsList) {
-      csvContent += 'كود الكوبون,نوع الخصم,قيمة الخصم,مرات الاستخدام,الحد الأقصى,تاريخ البدء,تاريخ الانتهاء,الحالة\n';
-      reportData.couponsList.forEach((c: any) => {
-        csvContent += `"${c.code}","${c.discountType === 'percentage' ? 'نسبة مئوية' : 'مبلغ ثابت'}","${c.discountValue}","${c.currentUsageCount}","${c.totalUsageLimit}","${c.startDate}","${c.endDate}","${c.status}"\n`;
-      });
-    } else if (activeTab === 'bookings' && reportData?.bookingsByDay) {
-      csvContent += 'اليوم,عدد الحجوزات\n';
-      reportData.bookingsByDay.forEach((b: any) => {
-        csvContent += `"${b.dayName}","${b.count}"\n`;
-      });
-    } else if (activeTab === 'subscriptions' && reportData?.subscriptionsList) {
-      csvContent += 'رقم الاشتراك,اسم العميل,رقم الهاتف,باقة الاشتراك,الخدمة,القطاع,القيمة,الزيارات المنفذة,إجمالي الزيارات,تاريخ البدء,تاريخ الانتهاء,الحالة,التجديد\n';
-      reportData.subscriptionsList.forEach((s: any) => {
-        csvContent += `"${s.id}","${s.customerName}","${s.customerPhone}","${s.planName}","${s.serviceTitle}","${s.category === 'home' ? 'منازل' : 'سيارات'}","${s.price}","${s.usedVisits}","${s.totalVisits}","${s.startDate}","${s.endDate}","${s.status}","${s.renewedToId ? 'مجدد' : 'غير مجدد'}"\n`;
-      });
-    } else {
-      csvContent += 'البيان,القيمة\n';
-      if (reportData?.summary) {
-        Object.entries(reportData.summary).forEach(([key, val]) => {
-          csvContent += `"${key}","${val}"\n`;
-        });
-      }
-    }
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    toast.success(`تم إنشاء وتصدير التقرير بصيغة (${format.toUpperCase()}) بنجاح`);
+    const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Africa/Cairo' }).format(new Date());
+    const rows = summaryCards.length
+      ? [['البيان', 'القيمة'], ...summaryCards.map(card => [card.label, card.value]), [], tableHeaders, ...tableRows]
+      : [tableHeaders, ...tableRows];
+    downloadReportTable(`cleanzo-report-${activeTab}-${period}-${date}`, rows, format);
+    toast.success('تم تصدير التقرير');
   };
 
   if (!canViewReports) {
@@ -1117,10 +1090,7 @@ export default function AdminReportsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(reportData?.ordersList || [])
-                      .filter((o: any) =>
-                        searchQuery ? o.id.includes(searchQuery) || o.customerName.includes(searchQuery) || o.serviceTitle.includes(searchQuery) : true
-                      )
+                    {visibleOrders
                       .map((o: any) => (
                         <tr key={o.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                           <td className="py-3 px-3 font-bold font-mono">#{o.id}</td>
@@ -1142,7 +1112,7 @@ export default function AdminReportsPage() {
                           </td>
                         </tr>
                       ))}
-                    {(!reportData?.ordersList || reportData.ordersList.length === 0) && (
+                    {visibleOrders.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-8 text-center text-slate-400">لا توجد طلبات مسجلة في الفترة المحددة.</td>
                       </tr>
@@ -1168,7 +1138,7 @@ export default function AdminReportsPage() {
                     <tr className="border-b border-slate-100 dark:border-slate-800 text-slate-400">
                       <th className="pb-3 px-3">اسم العميل</th>
                       <th className="pb-3 px-3">الهاتف</th>
-                      <th className="pb-3 px-3">المحافظة / المدينة</th>
+                      <th className="pb-3 px-3">العنوان</th>
                       <th className="pb-3 px-3">عدد الطلبات</th>
                       <th className="pb-3 px-3">إجمالي الإنفاق</th>
                       <th className="pb-3 px-3">الحالة</th>
@@ -1181,7 +1151,7 @@ export default function AdminReportsPage() {
                         <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                           <td className="py-3 px-3 font-bold">{c.name}</td>
                           <td className="py-3 px-3 font-mono text-slate-500">{c.phone}</td>
-                          <td className="py-3 px-3">{[c.governorate, c.city, c.latestAddress?.area].filter(Boolean).join('، ') || 'غير مسجل'}</td>
+                          <td className="py-3 px-3">{formatCustomerAddress(c)}</td>
                           <td className="py-3 px-3 font-bold">{c.ordersCount} طلب</td>
                           <td className="py-3 px-3 font-bold text-emerald-600 dark:text-emerald-400">
                             {(c.totalSpent || 0).toLocaleString()} ج.م
@@ -1263,7 +1233,7 @@ export default function AdminReportsPage() {
                     {(reportData?.allServices || []).map((s: any) => (
                       <tr key={s.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                         <td className="py-3 px-3 font-bold">{s.title}</td>
-                        <td className="py-3 px-3">{s.category === 'car' ? '🚗 سيارات' : '🏠 منازل'}</td>
+                        <td className="py-3 px-3">{getCategoryDisplayName(s.category)}</td>
                         <td className="py-3 px-3 font-mono">{s.price} ج.م</td>
                         <td className="py-3 px-3 font-bold">{s.bookingsCount}</td>
                         <td className="py-3 px-3 text-emerald-600 font-bold">{s.completedCount}</td>
@@ -1313,7 +1283,7 @@ export default function AdminReportsPage() {
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                             a.active ? 'bg-emerald-500/10 text-emerald-600' : 'bg-rose-500/10 text-rose-600'
                           }`}>
-                            {a.active ? 'نشط' : 'معطل'}
+                            {a.active == null ? 'غير مسجل' : a.active ? 'نشط' : 'معطل'}
                           </span>
                         </td>
                       </tr>
@@ -1347,11 +1317,11 @@ export default function AdminReportsPage() {
                         <td className="py-3 px-3 font-mono text-slate-500">{c.endDate}</td>
                         <td className="py-3 px-3">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            c.status === 'active' && !c.isExpired
+                            c.state === 'active'
                               ? 'bg-emerald-500/10 text-emerald-600'
                               : 'bg-rose-500/10 text-rose-600'
                           }`}>
-                            {c.isExpired ? 'منتهي' : c.status === 'active' ? 'نشط' : 'معطل'}
+                            {couponLabels[c.state] || 'غير محدد'}
                           </span>
                         </td>
                       </tr>
@@ -1372,7 +1342,7 @@ export default function AdminReportsPage() {
                     <h4 className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-3">
                       كثافة الحجوزات حسب أيام الأسبوع:
                     </h4>
-                    <div className="grid grid-cols-7 gap-2 text-center">
+                    <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 lg:grid-cols-7">
                       {(reportData?.bookingsByDay || []).map((b: any) => (
                         <div key={b.dayIndex} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700">
                           <span className="text-[11px] text-slate-400 block mb-1">{b.dayName}</span>
@@ -1389,7 +1359,7 @@ export default function AdminReportsPage() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {(reportData?.busySlots || []).slice(0, 8).map((slot: any, idx: number) => (
                         <div key={idx} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-700 flex items-center justify-between">
-                          <span className="text-xs font-mono font-bold"><TimeRangeDisplay time={slot.slot} /></span>
+                          <span className="text-xs font-mono font-bold"><TimeRangeDisplay start={slot.slot} format12 /></span>
                           <span className="text-xs font-black text-sky-600">{slot.count} حجز</span>
                         </div>
                       ))}
@@ -1416,16 +1386,7 @@ export default function AdminReportsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {(reportData?.subscriptionsList || [])
-                      .filter((s: any) =>
-                        searchQuery
-                          ? (s.id && s.id.toLowerCase().includes(searchQuery.toLowerCase())) ||
-                            (s.customerName && s.customerName.includes(searchQuery)) ||
-                            (s.customerPhone && s.customerPhone.includes(searchQuery)) ||
-                            (s.planName && s.planName.includes(searchQuery)) ||
-                            (s.serviceTitle && s.serviceTitle.includes(searchQuery))
-                          : true
-                      )
+                    {visibleSubscriptions
                       .map((sub: any) => {
                         const statusBadge =
                           sub.status === 'active'
@@ -1436,14 +1397,7 @@ export default function AdminReportsPage() {
                             ? 'bg-amber-500/10 text-amber-600'
                             : 'bg-rose-500/10 text-rose-600';
 
-                        const statusLabel =
-                          sub.status === 'active'
-                            ? 'نشط'
-                            : sub.status === 'completed'
-                            ? 'مكتمل'
-                            : sub.status === 'expired'
-                            ? 'منتهي'
-                            : 'ملغي';
+                        const statusLabel = subscriptionLabels[sub.status] || 'غير محدد';
 
                         return (
                           <tr key={sub.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -1515,7 +1469,7 @@ export default function AdminReportsPage() {
                           </tr>
                         );
                       })}
-                    {(!reportData?.subscriptionsList || reportData.subscriptionsList.length === 0) && (
+                    {visibleSubscriptions.length === 0 && (
                       <tr>
                         <td colSpan={10} className="py-8 text-center text-slate-400">
                           لا توجد اشتراكات مسجلة في الفترة المحددة.
