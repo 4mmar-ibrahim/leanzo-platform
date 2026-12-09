@@ -35,8 +35,7 @@ import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { useOrderStore } from '@/store/useOrderStore';
 import { useAdminStore } from '@/store/useAdminStore';
 import { hasPermission } from '@/lib/permissions';
-import { useTechnicianStore } from '@/store/useTechnicianStore';
-import { Order, OrderStatus } from '@/types';
+import { Order, OrderStatus, TechnicianExtended } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -108,8 +107,14 @@ export default function AdminCalendarPage() {
     if (bookingDialogOpen && dialog && !dialog.open) dialog.showModal();
   }, [bookingDialogOpen]);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [technicianId, setTechnicianId] = useState('');
+  const [technicianOptions, setTechnicianOptions] = useState<TechnicianExtended[]>([]);
+  const [technicianLoad, setTechnicianLoad] = useState<'loading' | 'ready' | 'error'>('loading');
   const currentAdmin = useAdminStore((state) => state.currentAdmin);
-  const canChangeStatus = hasPermission(currentAdmin, 'orders.status');
+  const canChangeStatus = ['status', 'edit', 'manage'].some(action => hasPermission(currentAdmin, `orders.${action}`));
+  const canAssign = ['assign', 'assign_technician', 'change_technician', 'edit', 'manage']
+    .some(action => hasPermission(currentAdmin, `orders.${action}`));
   const bookingStatus = selectedBooking?.status;
   const hasTechnician = Boolean(selectedBooking?.technician?.id ||
     (selectedBooking as (Order & { assignedTechnicianId?: string }) | null)?.assignedTechnicianId);
@@ -121,6 +126,8 @@ export default function AdminCalendarPage() {
         ? { status: 'completed', label: 'إكمال الطلب' } as const
         : null;
   const canCancelBooking = bookingStatus !== 'completed' && bookingStatus !== 'cancelled';
+  const canAssignBooking = canAssign && (bookingStatus === 'confirmed' || bookingStatus === 'assigned' || bookingStatus === 'on_the_way');
+  const approvalPending = selectedBooking?.metadata?.cancellationRequest?.status === 'pending';
   const [selectedVisit, setSelectedVisit] = useState<CalendarVisit | null>(null);
   const [visits, setVisits] = useState<CalendarVisit[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
@@ -130,8 +137,6 @@ export default function AdminCalendarPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'car' | 'home'>('all');
 
-  const updateOrderStatusStore = useOrderStore((s) => s.updateOrderStatus);
-  const technicians = useTechnicianStore((s) => s.technicians);
 
   const currentYear = currentDate.getUTCFullYear();
   const currentMonthIndex = currentDate.getUTCMonth();
@@ -195,7 +200,10 @@ export default function AdminCalendarPage() {
 
   const selectAppointment = (entry: CalendarEntry) => {
     if ('subscriptionId' in entry) setSelectedVisit(entry);
-    else setSelectedBooking(entry);
+    else {
+      setAssignOpen(false);
+      setSelectedBooking(entry);
+    }
   };
 
   // Navigation handlers
@@ -383,24 +391,40 @@ export default function AdminCalendarPage() {
       .filter((o) => (o.date || '').slice(0, 10) === currentDateStr);
   }, [filteredOrders, currentDateStr]);
 
-  // Handle status update
-  const handleUpdateStatus = async (orderId: string, newStatus: OrderStatus) => {
+  const runBookingAction = async (orderId: string, action: () => Promise<Order>, success: string) => {
     if (updatingStatus) return;
     setUpdatingStatus(true);
     try {
-      await cleanzoApi.admin.updateOrderStatus(orderId, newStatus);
-      updateOrderStatusStore(orderId, newStatus);
-      setOrders((prev) =>
-        prev.map((o) => (o.id === orderId ? { ...o, status: newStatus } : o))
-      );
-      if (selectedBooking && selectedBooking.id === orderId) {
-        setSelectedBooking((prev) => (prev?.id === orderId ? { ...prev, status: newStatus } : prev));
-      }
-      toast.success('تم تحديث حالة الموعد بنجاح');
+      const updated = await action();
+      if (updated?.id !== orderId) throw new Error('تعذر تأكيد تحديث الطلب');
+      const merge = (order: Order) => order.id === orderId ? { ...order, ...updated } : order;
+      setOrders(previous => previous.map(merge));
+      useOrderStore.setState(state => ({ orders: state.orders.map(merge) }));
+      setSelectedBooking(previous => previous ? merge(previous) : previous);
+      setAssignOpen(false);
+      toast.success(success);
     } catch (err: any) {
       toast.error(err.message || 'فشل تحديث حالة الموعد');
     } finally {
       setUpdatingStatus(false);
+    }
+  };
+
+  const handleUpdateStatus = (orderId: string, newStatus: OrderStatus) =>
+    runBookingAction(orderId, () => cleanzoApi.admin.updateOrderStatus(
+      orderId, newStatus, undefined, newStatus === 'cancelled' && approvalPending ? true : undefined,
+    ), 'تم تحديث حالة الموعد بنجاح');
+
+  const openTechnicianSelection = async () => {
+    setTechnicianId('');
+    setAssignOpen(true);
+    setTechnicianLoad('loading');
+    try {
+      const options = await cleanzoApi.technicians.getAll({ active: true });
+      setTechnicianOptions(options);
+      setTechnicianLoad('ready');
+    } catch {
+      setTechnicianLoad('error');
     }
   };
 
@@ -951,7 +975,7 @@ export default function AdminCalendarPage() {
           ref={bookingDialogRef}
           role="dialog"
           aria-labelledby="calendar-booking-title"
-          onCancel={() => setSelectedBooking(null)}
+          onCancel={event => { event.preventDefault(); if (!updatingStatus) setSelectedBooking(null); }}
           className="fixed inset-0 m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-x-hidden overflow-y-auto overscroll-contain rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/60 backdrop:backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900 dark:text-white"
         >
           <div className="min-w-0 space-y-4 p-4 sm:p-5">
@@ -964,6 +988,7 @@ export default function AdminCalendarPage() {
               </div>
               <button
                 onClick={() => setSelectedBooking(null)}
+                disabled={updatingStatus}
                 className="min-h-11 min-w-11 shrink-0 text-slate-500 hover:text-slate-600 dark:hover:text-white text-xs font-bold"
               >
                 إغلاق ✕
@@ -1043,6 +1068,19 @@ export default function AdminCalendarPage() {
               </Link>
 
               <div className="flex flex-wrap items-center gap-2">
+                {canAssignBooking && !assignOpen && (
+                  <button type="button" disabled={updatingStatus} onClick={() => void openTechnicianSelection()}
+                    className="min-h-11 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white disabled:opacity-50">
+                    {hasTechnician ? 'تغيير الفني' : 'تعيين فني'}
+                  </button>
+                )}
+                {canChangeStatus && bookingStatus === 'assigned' && hasTechnician && (
+                  <button type="button" disabled={updatingStatus}
+                    onClick={() => void handleUpdateStatus(selectedBooking.id, 'on_the_way')}
+                    className="min-h-11 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white disabled:opacity-50">
+                    الفني في الطريق
+                  </button>
+                )}
                 {canChangeStatus && nextAction && (
                   <button
                     onClick={() => handleUpdateStatus(selectedBooking.id, nextAction.status)}
@@ -1058,11 +1096,39 @@ export default function AdminCalendarPage() {
                     disabled={updatingStatus}
                     className="min-h-11 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 text-xs font-bold transition-colors disabled:opacity-50"
                   >
-                    إلغاء الموعد
+                    {approvalPending ? 'الموافقة على طلب الإلغاء' : 'إلغاء الموعد'}
                   </button>
                 )}
               </div>
             </div>
+            {canAssignBooking && assignOpen && (
+              <form className="space-y-2 rounded-xl border p-3" onSubmit={event => {
+                event.preventDefault();
+                if (!technicianId || technicianLoad !== 'ready') return;
+                void runBookingAction(selectedBooking.id, () => cleanzoApi.admin.assignTechnician(
+                  selectedBooking.id, technicianId, bookingStatus === 'confirmed' ? 'confirmed' : undefined,
+                ), 'تم تعيين الفني بنجاح');
+              }}>
+                <label className="grid gap-1 text-xs font-bold">
+                  الفني المسؤول
+                  <select value={technicianId} onChange={event => setTechnicianId(event.target.value)}
+                    disabled={updatingStatus || technicianLoad !== 'ready'} required
+                    className="min-h-11 min-w-0 rounded-xl border bg-white px-2 dark:bg-slate-900">
+                    <option value="">{technicianLoad === 'loading' ? 'جاري التحميل…' : 'اختر فنيًا'}</option>
+                    {technicianOptions.map(tech => <option key={tech.id} value={tech.id}>{tech.name}</option>)}
+                  </select>
+                </label>
+                {technicianLoad === 'error' && <button type="button" className="min-h-11 text-xs font-bold text-sky-600"
+                  onClick={() => void openTechnicianSelection()}>تعذر تحميل الفنيين، إعادة المحاولة</button>}
+                {technicianLoad === 'ready' && !technicianOptions.length && <p className="text-xs">لا يوجد فنيون نشطون.</p>}
+                <div className="flex flex-wrap gap-2">
+                  <button type="submit" disabled={updatingStatus || !technicianId || technicianLoad !== 'ready'}
+                    className="min-h-11 rounded-xl bg-indigo-600 px-3 text-xs font-bold text-white disabled:opacity-50">حفظ التعيين</button>
+                  <button type="button" disabled={updatingStatus} onClick={() => setAssignOpen(false)}
+                    className="min-h-11 rounded-xl border px-3 text-xs font-bold">رجوع</button>
+                </div>
+              </form>
+            )}
           </div>
         </dialog>
       )}
