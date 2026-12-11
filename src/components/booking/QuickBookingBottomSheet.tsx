@@ -35,6 +35,7 @@ import { useAddressStore, isSameAddress } from '@/store/useAddressStore';
 import { useBookingStore } from '@/store/useBookingStore';
 import { getUpcomingBookingDates, BookingSlot, isSameTime } from '@/lib/bookingEngine';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
+import { createReviewedBooking } from '@/lib/createReviewedBooking';
 import { formatTimeTo12Hour } from '@/lib/timeUtils';
 import { TimeRangeDisplay } from '@/components/common/TimeRangeDisplay';
 import { Service, ServiceCategory, Address, ServicePackage, ServiceAddon, Order } from '@/types';
@@ -698,7 +699,7 @@ export function QuickBookingBottomSheet({
 
     try {
       // Send booking to backend API (authoritative server-side validation + category-based slot blocking)
-      const createdBooking = await cleanzoApi.bookings.create({
+      const createdBooking = await createReviewedBooking({
         serviceId: selectedService.id,
         services: serviceSelection,
         category: selectedService.category,
@@ -709,7 +710,9 @@ export function QuickBookingBottomSheet({
         guestName: cleanName,
         guestPhone: cleanPhoneNum,
         saveAddress: true,
-      });
+        reviewedPrice: quickTotalPrice,
+      }, isAr);
+      if (createdBooking === null) return;
 
       if (!createdBooking || !createdBooking.id) {
         throw new Error(isAr ? 'لم يتم استلام تأكيد الحجز من الخادم' : 'Did not receive booking confirmation from server');

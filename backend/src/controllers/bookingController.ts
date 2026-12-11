@@ -756,6 +756,15 @@ export async function createBooking(req: AuthenticatedRequest, res: Response): P
       return;
     }
 
+    const { reviewedPrice } = req.body;
+    if (reviewedPrice !== undefined && (!Number.isFinite(reviewedPrice) || reviewedPrice < 0 ||
+      toCents(reviewedPrice) !== toCents(pricing.finalPrice))) {
+      sendError(res, 'سعر الحجز اتغيّر. راجع الإجمالي الجديد قبل التأكيد.', 409, 'BOOKING_PRICE_CHANGED', {
+        finalPrice: pricing.finalPrice,
+      });
+      return;
+    }
+
     // 3.5 Authoritative Address & Location Validation (with IDOR protection)
     let finalGovId = address.governorateId || address.governorate;
     let finalCityId = address.cityId || address.city;

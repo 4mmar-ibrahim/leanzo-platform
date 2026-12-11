@@ -247,7 +247,7 @@ function AdminServiceEditContent() {
       toast.error('يرجى إدخال سعر صحيح للباقة');
       return;
     }
-    const numOriginal = pkgOriginalPrice ? Number(pkgOriginalPrice) : undefined;
+    const numOriginal = pkgOriginalPrice ? Number(pkgOriginalPrice) : 0;
     const numDuration = Math.max(1, Number(pkgDuration) || 45);
     const numOrder = Number(pkgOrder) || 0;
 
@@ -503,7 +503,7 @@ function AdminServiceEditContent() {
     const finalPrice = numDiscount > 0
       ? Math.round(numBasePrice * (1 - numDiscount / 100))
       : numBasePrice;
-    const finalOriginalPrice = numDiscount > 0 ? numBasePrice : undefined;
+    const finalOriginalPrice = numDiscount > 0 ? numBasePrice : 0;
 
     const numServiceDuration = Math.max(1, Number(serviceDurationMinutes) || 45);
     const numTravelTime = Math.max(0, Number(travelTimeMinutes) || 0);

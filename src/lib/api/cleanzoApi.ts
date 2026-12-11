@@ -278,6 +278,7 @@ export const cleanzoApi = {
       guestName?: string;
       guestPhone?: string;
       saveAddress?: boolean;
+      reviewedPrice?: number;
     }, isAdmin = false) => {
       const address = { ...bookingData.address };
       delete address.id;

@@ -37,6 +37,7 @@ import { validateEgyptianPhone } from '@/lib/validation/phoneValidation';
 import { validateCustomerName } from '@/lib/validation/nameValidation';
 import { useCustomerStore } from '@/store/useCustomerStore';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
+import { createReviewedBooking } from '@/lib/createReviewedBooking';
 
 function BookingContent() {
   const router = useRouter();
@@ -310,7 +311,7 @@ function BookingContent() {
         addonIds: item.selectedAddons?.map((a) => a.id) || [],
       }));
 
-      const createdBooking = await cleanzoApi.bookings.create({
+      const createdBooking = await createReviewedBooking({
         serviceId: primaryService.id,
         services: servicesPayload,
         packageId: allItems[0]?.selectedPackage?.id,
@@ -324,7 +325,9 @@ function BookingContent() {
         guestName: effectiveName,
         guestPhone: effectivePhone,
         saveAddress: true,
-      });
+        reviewedPrice: getFinalPrice(),
+      }, isAr);
+      if (createdBooking === null) return;
 
       if (!createdBooking || !createdBooking.id) {
         throw new Error(isAr ? 'لم يتم استلام تأكيد الحجز من الخادم' : 'Did not receive booking confirmation from server');

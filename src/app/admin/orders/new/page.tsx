@@ -30,7 +30,7 @@ import { StepAddress } from '@/components/booking/StepAddress';
 import { StepReview } from '@/components/booking/StepReview';
 import { Button } from '@/components/ui/Button';
 import { toast } from 'sonner';
-import { cleanzoApi } from '@/lib/api/cleanzoApi';
+import { createReviewedBooking } from '@/lib/createReviewedBooking';
 
 function AdminNewBookingContent() {
   const router = useRouter();
@@ -189,7 +189,7 @@ function AdminNewBookingContent() {
         addonIds: item.selectedAddons?.map((a) => a.id) || [],
       }));
 
-      const res = await cleanzoApi.bookings.create({
+      const res = await createReviewedBooking({
         serviceId: primaryService.id,
         services: servicesPayload,
         packageId: allItems[0]?.selectedPackage?.id,
@@ -203,7 +203,9 @@ function AdminNewBookingContent() {
         guestName: rawName || undefined,
         guestPhone: rawPhone || undefined,
         customerId: selectedCustomer.id || undefined,
-      } as any, true);
+        reviewedPrice: getFinalPrice(),
+      } as any, isAr, true);
+      if (res === null) return;
 
       if (res && res.id) {
         addLog({

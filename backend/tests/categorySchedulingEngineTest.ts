@@ -490,9 +490,13 @@ async function runCategorySchedulingEngineTests() {
       address: { governorateId: testLocation.id, cityId: 'scheduling-city', area: 'منطقة تجريبية' },
     };
     const idempotency = { 'Idempotency-Key': randomUUID() };
+    const stalePrice = await request('', { ...bookingPayload, reviewedPrice: 0 });
+    assert(stalePrice.status === 409 && stalePrice.json.code === 'BOOKING_PRICE_CHANGED' &&
+      stalePrice.json.errors.finalPrice > 0, 'A stale displayed price must be reviewed before the booking is created');
+    const reviewedBooking = { ...bookingPayload, reviewedPrice: stalePrice.json.errors.finalPrice };
     const [first, retry] = await Promise.all([
-      request('', bookingPayload, idempotency),
-      request('', bookingPayload, idempotency),
+      request('', reviewedBooking, idempotency),
+      request('', reviewedBooking, idempotency),
     ]);
     assert([first.status, retry.status].sort().join(',') === '200,201', 'Concurrent HTTP retry returns one creation and one replay');
     assert(first.json.data.id === retry.json.data.id, 'Retries return the same persisted booking');
