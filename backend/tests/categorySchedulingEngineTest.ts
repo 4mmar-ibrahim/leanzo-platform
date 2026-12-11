@@ -632,6 +632,13 @@ async function runCategorySchedulingEngineTests() {
         const otherExpense = { ...expense, id: randomUUID(), date: testDate };
         assert((await postExpense(otherExpense)).status === 201, 'An expense can be recorded on a different date');
         try {
+          const ledgerResponse = await fetch(expenseUrl.replace('/expenses', '/entries'), { headers: adminHeaders });
+          const ledger = (await ledgerResponse.json() as any).data?.entries;
+          assert(ledgerResponse.ok && Array.isArray(ledger) &&
+            ledger.some(entry => entry.id === income.id && entry.kind === 'income' && entry.amount === 75.25) &&
+            ledger.some(entry => entry.id === otherExpense.id && entry.kind === 'expense' && entry.date === testDate) &&
+            ledger.filter(entry => entry.id === income.id).length === 1,
+          'The ledger shows saved income and expenses from different dates without duplicate retries');
           const pendingFinancials = await readFinancials();
           assert(pendingFinancials.recognizedRevenue === baseFinancials.recognizedRevenue &&
             pendingFinancials.expenses === baseFinancials.expenses + 200 &&

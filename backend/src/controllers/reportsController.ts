@@ -17,6 +17,30 @@ import { isBookingDate } from '../services/availabilityService.js';
 import { isMoney, toCents } from '../utils/bookingMoney.js';
 import prisma from '../config/prisma.js';
 
+export async function listOperatingEntriesController(req: Request, res: Response): Promise<void> {
+  const page = Number(req.query.page ?? 1);
+  const limit = 20;
+  if (!Number.isSafeInteger(page) || page < 1 || page > 100000) {
+    sendError(res, 'رقم صفحة السجل غير صالح', 422);
+    return;
+  }
+  try {
+    const [entries, total] = await prisma.$transaction([
+      prisma.operatingExpense.findMany({
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * limit, take: limit,
+        select: { id: true, date: true, kind: true, amountCents: true, category: true, note: true, createdAt: true },
+      }),
+      prisma.operatingExpense.count(),
+    ]);
+    sendSuccess(res, {
+      entries: entries.map(({ amountCents, ...entry }) => ({ ...entry, amount: amountCents / 100 })),
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
+  } catch {
+    sendError(res, 'تعذر تحميل سجل الحركات المالية', 500);
+  }
+}
+
 export async function createOperatingExpenseController(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   const { id, date, amount, category, note, kind = 'expense' } = req.body ?? {};
   const label = typeof category === 'string' ? category.trim() : '';

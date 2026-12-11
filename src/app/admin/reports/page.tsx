@@ -30,7 +30,7 @@ import {
   Eye,
 } from 'lucide-react';
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
-import { apiPost } from '@/lib/api';
+import { apiGet, apiPost } from '@/lib/api';
 import { Dialog } from '@/components/ui/Dialog';
 import { downloadReportTable } from '@/lib/reportExport';
 import { CustomerAcquisition } from '@/components/admin/CustomerAcquisition';
@@ -68,6 +68,8 @@ const financialMetrics = [
 ] as const;
 type FinancialSummary = Record<(typeof financialMetrics)[number][0], number>;
 type ExpenseDraft = { id: string; date: string; amount: string; category: string; note: string; kind: 'expense' | 'income' };
+type OperatingEntry = Omit<ExpenseDraft, 'amount' | 'note'> & { amount: number; note: string | null; createdAt: string };
+type EntryPage = { entries: OperatingEntry[]; totalPages: number };
 const formatMoney = (value: number) => value.toLocaleString('ar-EG', { maximumFractionDigits: 2 });
 const couponLabels: Record<string, string> = {
   active: 'نشط', inactive: 'معطل', scheduled: 'لم يبدأ', exhausted: 'مستنفد', expired: 'منتهي',
@@ -96,6 +98,11 @@ export default function AdminReportsPage() {
   const [expenseDraft, setExpenseDraft] = useState<ExpenseDraft | null>(null);
   const [savingExpense, setSavingExpense] = useState(false);
   const [expenseVersion, setExpenseVersion] = useState(0);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [ledger, setLedger] = useState<EntryPage | null>(null);
+  const [ledgerFailed, setLedgerFailed] = useState(false);
+  const [ledgerRetry, setLedgerRetry] = useState(0);
   const isIncome = expenseDraft?.kind === 'income';
   const closeEntryDialog = useCallback(() => {
     if (!savingExpense) setExpenseDraft(null);
@@ -174,11 +181,33 @@ export default function AdminReportsPage() {
   async function saveExpense(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!expenseDraft || savingExpense) return;
+    const normalizedAmount = expenseDraft.amount.trim().replace(/[٠-٩۰-۹]/g, digit =>
+      String(digit.charCodeAt(0) - (digit <= '٩' ? 0x660 : 0x6f0))
+    ).replace('٫', '.');
+    const amount = Number(normalizedAmount);
+    if (!/^\d+(?:\.\d{1,2})?$/.test(normalizedAmount) || amount <= 0 || amount > 1_000_000) {
+      toast.error('أدخل مبلغًا موجبًا بحد أقصى خانتين عشريتين');
+      return;
+    }
     setSavingExpense(true);
     try {
-      await apiPost('/reports/entries', { ...expenseDraft, amount: Number(expenseDraft.amount) }, { isAdmin: true });
+      const { data } = await apiPost<Pick<OperatingEntry, 'id' | 'date' | 'kind' | 'amount'>>(
+        '/reports/entries', { ...expenseDraft, amount }, { isAdmin: true }
+      );
+      if (data?.id !== expenseDraft.id || data.date !== expenseDraft.date || data.kind !== expenseDraft.kind || data.amount !== amount) {
+        throw new Error('تعذر تأكيد الحفظ من الخادم. أعد المحاولة بنفس البيانات.');
+      }
+      const outsidePeriod = !reportData?.startDate || !reportData?.endDate ||
+        data.date < reportData.startDate || data.date > reportData.endDate;
+      if (outsidePeriod) {
+        setStartDate(data.date);
+        setEndDate(data.date);
+        setPeriod('custom');
+      }
       setExpenseDraft(null);
-      toast.success(isIncome ? 'تم تسجيل المبلغ الوارد' : 'تم تسجيل المصروف');
+      setLedgerPage(1);
+      setLedgerOpen(true);
+      toast.success(`تم تسجيل ${isIncome ? 'المبلغ الوارد' : 'المصروف'} بتاريخ ${data.date}`);
       setExpenseVersion(version => version + 1);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'تعذر تسجيل الحركة المالية');
@@ -186,6 +215,20 @@ export default function AdminReportsPage() {
       setSavingExpense(false);
     }
   }
+
+  useEffect(() => {
+    if (!ledgerOpen || !canViewReports) return;
+    let current = true;
+    setLedger(null);
+    setLedgerFailed(false);
+    void apiGet<EntryPage>(`/reports/entries?page=${ledgerPage}`, { isAdmin: true, cache: 'no-store' })
+      .then(({ data }) => {
+        if (!Array.isArray(data?.entries)) throw new Error('لم يصل سجل الحركات من الخادم');
+        if (current) setLedger(data);
+      })
+      .catch(() => { if (current) setLedgerFailed(true); });
+    return () => { current = false; };
+  }, [ledgerOpen, ledgerPage, ledgerRetry, expenseVersion, canViewReports]);
 
   useEffect(() => {
     fetchReport();
@@ -525,14 +568,18 @@ export default function AdminReportsPage() {
             <h2 id="invoice-financials" className="font-black">الفواتير والمصاريف</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">الطلبات العادية المكتملة والمبالغ الواردة والمصاريف في الفترة المحددة</p>
           </div>
-          {canRecordExpense && (
-            <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" aria-expanded={ledgerOpen} onClick={() => setLedgerOpen(open => !open)}
+              className="min-h-11 rounded-xl border px-4 text-sm font-bold">
+              {ledgerOpen ? 'إخفاء سجل الحركات' : 'سجل الحركات المالية'}
+            </button>
+            {canRecordExpense && <>
               <button type="button" className="min-h-11 rounded-xl bg-[#0866C6] px-4 text-sm font-bold text-white"
                 onClick={() => openEntryDialog('expense')}>تسجيل مصروف</button>
               <button type="button" className="min-h-11 rounded-xl border border-sky-600/30 px-4 text-sm font-bold text-sky-700 dark:text-sky-300"
                 onClick={() => openEntryDialog('income')}>تسجيل مبلغ وارد</button>
-            </div>
-          )}
+            </>}
+          </div>
         </div>
         {expenseDraft && (
           <Dialog isOpen onClose={closeEntryDialog} maxWidth="md"
@@ -544,7 +591,7 @@ export default function AdminReportsPage() {
                   value={expenseDraft.date} onChange={event => setExpenseDraft({ ...expenseDraft, date: event.target.value })} />
               </label>
               <label className="grid min-w-0 gap-1 text-xs font-bold">المبلغ (ج.م)
-                <input required type="number" inputMode="decimal" dir="ltr" min="0.01" max="1000000" step="0.01"
+                <input required type="text" inputMode="decimal" dir="ltr" maxLength={16}
                   className="min-h-11 min-w-0 rounded-lg border bg-transparent px-2" value={expenseDraft.amount}
                   onChange={event => setExpenseDraft({ ...expenseDraft, amount: event.target.value })} />
               </label>
@@ -565,6 +612,42 @@ export default function AdminReportsPage() {
             </div>
           </form>
           </Dialog>
+        )}
+        {ledgerOpen && (
+          <div className="space-y-3 border-t pt-3">
+            <h3 className="text-sm font-bold">سجل الحركات المالية لكل التواريخ</h3>
+            {ledgerFailed ? (
+              <p role="alert" className="text-sm">تعذر تحميل السجل. <button type="button" onClick={() => setLedgerRetry(value => value + 1)} className="min-h-11 font-bold text-sky-600">إعادة المحاولة</button></p>
+            ) : !ledger ? (
+              <p role="status" className="text-sm">جاري تحميل الحركات…</p>
+            ) : ledger.entries.length === 0 ? (
+              <p className="text-sm text-slate-500">لا توجد حركات مالية مسجّلة.</p>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-start text-sm">
+                    <thead><tr className="border-b text-start">
+                      {['تاريخ الحركة', 'النوع', 'المبلغ', 'التصنيف', 'الملاحظة'].map(label => <th key={label} className="p-2 text-start">{label}</th>)}
+                    </tr></thead>
+                    <tbody>{ledger.entries.map(entry => (
+                      <tr key={entry.id} className="border-b">
+                        <td className="whitespace-nowrap p-2"><bdi dir="ltr">{entry.date}</bdi></td>
+                        <td className="p-2">{entry.kind === 'income' ? 'مبلغ وارد' : 'مصروف'}</td>
+                        <td className="whitespace-nowrap p-2 font-bold"><bdi dir="ltr">{entry.kind === 'income' ? '+' : '−'}{formatMoney(entry.amount)} ج.م</bdi></td>
+                        <td className="p-2">{entry.category}</td>
+                        <td className="p-2">{entry.note || '—'}</td>
+                      </tr>
+                    ))}</tbody>
+                  </table>
+                </div>
+                {ledger.totalPages > 1 && <div className="flex items-center gap-3 text-sm">
+                  <button type="button" disabled={ledgerPage === 1} onClick={() => setLedgerPage(page => page - 1)} className="min-h-11 rounded-xl border px-3 disabled:opacity-50">السابق</button>
+                  <span>{ledgerPage} / {ledger.totalPages}</span>
+                  <button type="button" disabled={ledgerPage >= ledger.totalPages} onClick={() => setLedgerPage(page => page + 1)} className="min-h-11 rounded-xl border px-3 disabled:opacity-50">التالي</button>
+                </div>}
+              </>
+            )}
+          </div>
         )}
         {isLoading ? (
           <div role="status" aria-label="جاري تحميل الملخص المالي" className="h-20 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
