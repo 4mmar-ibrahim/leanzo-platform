@@ -439,7 +439,6 @@ model Review {
   @@map("reviews")
 }
 
-// 13. Audit Log Model
 model OperatingExpense {
   id          String   @id @default(uuid())
   kind        String   @default("expense")
@@ -449,11 +448,21 @@ model OperatingExpense {
   note        String?
   createdById String
   createdAt   DateTime @default(now())
+  reversedAt  DateTime?
 
   @@index([date])
   @@map("operating_expenses")
 }
 
+model OperatingLedgerDay {
+  date       String   @id
+  closedAt   DateTime
+  closedById String
+
+  @@map("operating_ledger_days")
+}
+
+// 13. Audit Log Model
 model AuditLog {
   id          String   @id @default(uuid())
   actorId     String?  @default("system")

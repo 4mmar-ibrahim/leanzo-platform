@@ -1257,7 +1257,7 @@ export async function getDashboardKPIs(filter: ReportFilter = {}) {
     Booking.find(bookingQuery).lean(),
     prisma.operatingExpense.groupBy({
       by: ['kind'],
-      where: { date: { gte: range.startStr, lte: range.endStr } },
+      where: { date: { gte: range.startStr, lte: range.endStr }, reversedAt: null },
       _sum: { amountCents: true },
     }),
   ]);

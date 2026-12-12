@@ -10,9 +10,13 @@ import {
   getBookingsReportController,
   getDashboardKPIsController,
   getSubscriptionsReportController,
+} from '../controllers/reportsController.js';
+import {
   createOperatingExpenseController,
   listOperatingEntriesController,
-} from '../controllers/reportsController.js';
+  changeOperatingEntryController,
+  setOperatingDayController,
+} from '../controllers/operatingLedgerController.js';
 import { authenticateAdmin, authorize } from '../middleware/adminAuthMiddleware.js';
 import { recordAuditLog } from '../middleware/auditMiddleware.js';
 
@@ -33,6 +37,13 @@ router.post('/expenses', authenticateAdmin, authorize('reports', 'edit'),
 router.post('/entries', authenticateAdmin, authorize('reports', 'edit'),
   recordAuditLog('create_operating_expense', 'reports', { entityType: 'operatingExpense' }), createOperatingExpenseController);
 router.get('/entries', authenticateAdmin, authorize('reports', 'view'), listOperatingEntriesController);
+
+router.patch('/entries/:id', authenticateAdmin, authorize('reports', 'edit'),
+  recordAuditLog('edit_operating_entry', 'reports', { entityType: 'operatingExpense' }), changeOperatingEntryController);
+router.delete('/entries/:id', authenticateAdmin, authorize('reports', 'edit'),
+  recordAuditLog('delete_operating_entry', 'reports', { entityType: 'operatingExpense' }), changeOperatingEntryController);
+router.put('/ledger-days/:id', authenticateAdmin, authorize('reports', 'edit'),
+  recordAuditLog('update_operating_day', 'reports', { entityType: 'operatingLedgerDay' }), setOperatingDayController);
 
 // Dashboard / KPI summary (requires reports.view)
 router.get('/dashboard-kpis', authenticateAdmin, authorize('reports', 'view'), getDashboardKPIsController);
