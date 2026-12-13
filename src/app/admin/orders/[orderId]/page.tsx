@@ -42,6 +42,7 @@ import { generateOfficialInvoiceHtml, printHtmlDocument } from '@/lib/printUtils
 import { findConflictingOrder, formatReservationSchedule } from '@/lib/bookingEngine';
 import { Button } from '@/components/ui/Button';
 import { AdminCreatedBadge } from '@/components/admin/AdminCreatedBadge';
+import { Dialog } from '@/components/ui/Dialog';
 import { EditBookingServices } from '@/components/orders/EditBookingServices';
 import { InvoiceAdjustmentLines } from '@/components/orders/InvoiceAdjustmentLines';
 import { RescheduleModal } from '@/components/orders/RescheduleModal';
@@ -62,9 +63,11 @@ export default function AdminOrderDetailPage() {
   const fetchTechnicians = useTechnicianStore((s) => s.fetchTechnicians);
   const isLoadingTechnicians = useTechnicianStore((s) => s.isLoading);
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
+  const isTechnician = useAdminStore((s) => s.currentAdmin?.role === 'technician');
   const canEditOrders = useAdminStore((s) => s.canEdit('orders'));
   const addLog = useActivityLogStore((s) => s.addLog);
 
+  const [undoOpen, setUndoOpen] = useState(false);
   const [isEditServicesOpen, setIsEditServicesOpen] = useState(false);
   const [order, setOrder] = useState<Order | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -189,6 +192,20 @@ export default function AdminOrderDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [orderId]);
 
+  useEffect(() => {
+    if (isLoading || !order || !canEditOrders || isTechnician) return;
+    const action = window.location.hash;
+    if (action === '#edit-order' && !['in_progress', 'completed', 'cancelled'].includes(order.status) &&
+        order.metadata?.cancellationRequest?.status !== 'pending') {
+      setIsEditServicesOpen(true);
+    } else if (action === '#undo-cancellation' && order.status === 'cancelled' && order.cancellationSource === 'admin') {
+      setUndoOpen(true);
+    } else {
+      return;
+    }
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  }, [isLoading, order, canEditOrders, isTechnician]);
+
   if (isLoading) {
     return (
       <div className="py-24 text-center space-y-4">
@@ -215,6 +232,23 @@ export default function AdminOrderDetailPage() {
   }
 
   // Handle status update to backend
+  async function undoCancellation() {
+    if (!order || !canEditOrders || isUpdating) return;
+    setIsUpdating(true);
+    try {
+      const updated = await cleanzoApi.admin.undoOrderCancellation(order.id, order.updatedAt);
+      setOrder(updated);
+      useOrderStore.getState().addOrder(updated);
+      window.dispatchEvent(new CustomEvent('cleanzo:booking-changed', { detail: { date: order.date } }));
+      setUndoOpen(false);
+      toast.success('تم التراجع عن الإلغاء واسترجاع موعد الحجز');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'تعذر التراجع عن الإلغاء');
+    } finally {
+      setIsUpdating(false);
+    }
+  }
+
   const cancellationPending = order.metadata?.cancellationRequest?.status === 'pending';
   const executeStatusChange = async (newStatus: OrderStatus, customNote?: string, approveCancellationRequest?: boolean) => {
     if (!canEditOrders) {
@@ -465,8 +499,8 @@ export default function AdminOrderDetailPage() {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          {canEditOrders && !['in_progress', 'completed', 'cancelled'].includes(order.status) && (
-            <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setIsEditServicesOpen(true)}>
+          {canEditOrders && !isTechnician && !cancellationPending && !['in_progress', 'completed', 'cancelled'].includes(order.status) && (
+            <Button id="edit-order" type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setIsEditServicesOpen(true)}>
               تعديل الطلب
             </Button>
           )}
@@ -559,6 +593,12 @@ export default function AdminOrderDetailPage() {
           )}
 
           {/* Reschedule allowed for active non-terminal orders */}
+          {canEditOrders && !isTechnician && order.status === 'cancelled' && order.cancellationSource === 'admin' && (
+            <Button id="undo-cancellation" type="button" variant="outline" size="sm" className="min-h-11"
+              disabled={isUpdating} onClick={() => setUndoOpen(true)}>
+              التراجع عن الإلغاء
+            </Button>
+          )}
           {order.status !== 'cancelled' && order.status !== 'completed' && (
             <button
               onClick={() => setIsRescheduleOpen(true)}
@@ -1258,9 +1298,18 @@ export default function AdminOrderDetailPage() {
         </div>
       )}
 
+      {undoOpen && (
+        <Dialog isOpen title="التراجع عن إلغاء الطلب" maxWidth="md" onClose={() => { if (!isUpdating) setUndoOpen(false); }}>
+          <p className="mb-4 text-sm">يعود الطلب لحالته السابقة إذا كان موعده الأصلي متاحًا، ويظهر التحديث للعميل.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={isUpdating} onClick={() => void undoCancellation()}>استرجاع الطلب</Button>
+            <Button type="button" variant="outline" disabled={isUpdating} onClick={() => setUndoOpen(false)}>رجوع</Button>
+          </div>
+        </Dialog>
+      )}
       {isEditServicesOpen && (
         <EditBookingServices order={order} isAdmin onClose={() => setIsEditServicesOpen(false)}
-          onSaved={updated => { setOrder(updated); toast.success('تم تعديل خدمات الحجز'); }} />
+          onSaved={updated => { setOrder(updated); useOrderStore.getState().addOrder(updated); toast.success('تم تعديل الحجز'); }} />
       )}
       {order && (
         <RescheduleModal

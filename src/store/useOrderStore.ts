@@ -15,7 +15,7 @@ interface OrderState {
   customerOrdersStale: boolean;
   setOrders: (orders: Order[]) => void;
   addOrder: (order: Order) => void;
-  fetchMyOrders: () => Promise<Order[]>;
+  fetchMyOrders: (options?: { silent?: boolean }) => Promise<Order[]>;
   fetchAdminOrders: (params?: any, options?: { allPages?: boolean }) => Promise<Order[]>;
   updateOrderStatus: (orderId: string, status: OrderStatus, note?: string, actor?: string) => void;
   updateOrderStatusApi: (orderId: string, status: OrderStatus, note?: string, approveCancellationRequest?: boolean) => Promise<Order>;
@@ -156,8 +156,9 @@ export const useOrderStore = create<OrderState>()(
 
       },
 
-      fetchMyOrders: async () => {
-        set({ isLoading: true });
+      fetchMyOrders: async ({ silent = false } = {}) => {
+        if (silent && get().isLoading) return get().orders;
+        if (!silent) set({ isLoading: true });
         try {
           const res = await cleanzoApi.bookings.getMyBookings();
           if (Array.isArray(res)) {
@@ -180,7 +181,7 @@ export const useOrderStore = create<OrderState>()(
           console.warn('[useOrderStore] Could not fetch customer bookings from API, keeping current state:', err);
           return get().orders;
         } finally {
-          set({ isLoading: false });
+          if (!silent) set({ isLoading: false });
         }
       },
 

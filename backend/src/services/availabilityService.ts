@@ -1232,6 +1232,7 @@ export async function assertSlotAvailability(params: {
   excludeBookingId?: string;
   excludeVisitId?: string;
   technicianId?: string;
+  restoringCancellation?: boolean;
   vehiclePlate?: string;
   compositeServices?: Array<{ serviceId: string; category?: string; duration?: number; title?: string }>;
 }): Promise<{
@@ -1377,12 +1378,15 @@ export async function assertSlotAvailability(params: {
   // 4. Enforce the same-day policy.
   const isToday = dateStr === todayStr;
   if (isToday) {
-    if (settings.sameDayBooking === false) {
+    if (!params.restoringCancellation && settings.sameDayBooking === false) {
       throw new Error('الحجز في نفس اليوم غير متاح حسب قواعد وسياسة الحجز');
     }
     const currentCairoMin = timeStringToMinutes(getCairoTimeFromDate(now));
+    if (params.restoringCancellation && slotEndMin <= currentCairoMin) {
+      throw Object.assign(new Error('الفترة الأصلية انتهت ولا يمكن استرجاعها'), { statusCode: 409, code: 'BOOKING_TIME_PAST' });
+    }
     const minAllowed = currentCairoMin + (settings.minNoticeHours || 0) * 60;
-    if (slotStartMin < minAllowed) {
+    if (!params.restoringCancellation && slotStartMin < minAllowed) {
       const hasNotice = settings.minNoticeHours > 0;
       throw Object.assign(new Error(
         hasNotice

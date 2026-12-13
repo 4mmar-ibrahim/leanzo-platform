@@ -62,6 +62,7 @@ const ORDER_STATUS_OPTIONS: StatusOption[] = [
 export default function AdminOrdersPage() {
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
   const canChangeStatus = hasPermission(currentAdmin, 'orders.status');
+  const canEditBooking = hasPermission(currentAdmin, 'orders.edit') && currentAdmin?.role !== 'technician';
   const canAssignTechnician = ['assign', 'assign_technician', 'change_technician', 'edit', 'manage']
     .some(action => hasPermission(currentAdmin, `orders.${action}`));
   const canDeleteVisit = hasPermission(currentAdmin, 'subscriptions.delete');
@@ -713,6 +714,12 @@ export default function AdminOrdersPage() {
                       {order.technicianName}
                     </span>
                     <div className="flex items-center gap-2">
+                          {!isSub && canEditBooking && (
+                            order.status === 'cancelled' && order.raw.cancellationSource === 'admin'
+                              ? <Link href={`/admin/orders/${order.id}#undo-cancellation`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تراجع عن الإلغاء</Link>
+                              : !['cancelled', 'completed', 'in_progress'].includes(order.status) && order.raw.metadata?.cancellationRequest?.status !== 'pending' &&
+                                <Link href={`/admin/orders/${order.id}#edit-order`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تعديل الطلب</Link>
+                          )}
                       {isSub && canDeleteVisit && order.status === 'cancelled' && (
                         <button type="button" title="حذف الزيارة الملغية نهائياً" aria-label="حذف الزيارة الملغية نهائياً"
                           onClick={() => setOrderToDelete({ ...order, customerName: order.raw.customerName || 'العميل' })}
@@ -902,6 +909,12 @@ export default function AdminOrdersPage() {
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
+                          {!isSub && canEditBooking && (
+                            order.status === 'cancelled' && order.raw.cancellationSource === 'admin'
+                              ? <Link href={`/admin/orders/${order.id}#undo-cancellation`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تراجع عن الإلغاء</Link>
+                              : !['cancelled', 'completed', 'in_progress'].includes(order.status) && order.raw.metadata?.cancellationRequest?.status !== 'pending' &&
+                                <Link href={`/admin/orders/${order.id}#edit-order`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تعديل الطلب</Link>
+                          )}
                           {isSub && canDeleteVisit && order.status === 'cancelled' && (
                             <button type="button" title="حذف الزيارة الملغية نهائياً" aria-label="حذف الزيارة الملغية نهائياً"
                               onClick={() => setOrderToDelete({ ...order, customerName: order.raw.customerName || 'العميل' })}

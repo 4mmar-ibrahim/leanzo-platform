@@ -9,6 +9,7 @@ import {
   submitBookingReview,
   getAllBookingsAdmin,
   updateBookingStatus,
+  undoBookingCancellation,
   updateBookingNotes,
   assignTechnicianToBooking,
   deleteBookingAdmin,
@@ -38,6 +39,8 @@ router.post(['/:id/reschedule', '/reschedule/:id'], optionalCustomerAuth, resche
 router.get('/admin/all', authenticateAdmin, authorize('orders', 'view'), getAllBookingsAdmin);
 router.get('/admin/:id', authenticateAdmin, authorize('orders', 'view'), getBookingById);
 router.put('/admin/:id/status', authenticateAdmin, authorize('orders', 'edit'), recordAuditLog('update_order_status', 'orders'), updateBookingStatus);
+router.post('/admin/:id/undo-cancellation', authenticateAdmin, authorize('orders', 'edit'),
+  recordAuditLog('undo_order_cancellation', 'orders'), undoBookingCancellation);
 router.patch('/admin/:id/services', authenticateAdmin, authorize('orders', 'edit'), recordAuditLog('edit_booking_services', 'orders'), editBookingServices);
 router.patch('/admin/:id/notes', authenticateAdmin, authorize('orders', 'edit'), recordAuditLog('update_order_notes', 'orders'), updateBookingNotes);
 router.put('/admin/:id/assign', authenticateAdmin, authorize('orders', 'assign'), recordAuditLog('assign_technician', 'orders'), assignTechnicianToBooking);

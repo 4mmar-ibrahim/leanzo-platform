@@ -54,20 +54,37 @@ export default function OrderDetailsPage() {
   const [isCancelling, setIsCancelling] = useState(false);
   const [loadResult, setLoadResult] = useState<{ id: string; error?: string } | null>(null);
 
+  const dialogOpen = isCancelModalOpen || isEditServicesOpen || isRescheduleModalOpen;
   useEffect(() => {
-    const controller = new AbortController();
-    cleanzoApi.bookings.getBookingById(orderId, controller.signal)
-      .then((booking) => {
-        if (controller.signal.aborted) return;
-        if (booking?.id !== orderId) throw new Error();
-        addOrder({ ...booking, service: booking.service || booking.serviceSnapshot });
-        setLoadResult({ id: orderId });
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) setLoadResult({ id: orderId, error: error instanceof Error ? error.message : '' });
-      });
-    return () => controller.abort();
-  }, [orderId, addOrder, retry]);
+    if (dialogOpen) return;
+    let request: AbortController | undefined;
+    function refresh() {
+      if (document.hidden || request) return;
+      const controller = new AbortController();
+      request = controller;
+      void cleanzoApi.bookings.getBookingById(orderId, controller.signal)
+        .then(booking => {
+          if (controller.signal.aborted) return;
+          if (booking?.id !== orderId) throw new Error();
+          addOrder({ ...booking, service: booking.service || booking.serviceSnapshot });
+          setLoadResult({ id: orderId });
+        })
+        .catch(error => {
+          if (controller.signal.aborted) return;
+          setLoadResult(previous => previous?.id === orderId && previous.error === undefined
+            ? previous : { id: orderId, error: error instanceof Error ? error.message : '' });
+        })
+        .finally(() => { request = undefined; });
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [orderId, addOrder, retry, dialogOpen]);
 
   if (loadResult?.id !== orderId) {
     return <p role="status" className="p-8 text-sm">{isAr ? 'جارٍ تحميل الحجز…' : 'Loading booking…'}</p>;
@@ -309,6 +326,15 @@ export default function OrderDetailsPage() {
               <div>
                 <p className="font-bold text-slate-900 dark:text-white">{order.address?.label || (isAr ? 'العنوان' : 'Address')}</p>
                 <p>{order.address?.governorate || ''} — {order.address?.city || ''}, {order.address?.area || ''}</p>
+                <p>{[
+                  order.address?.building && (isAr ? `مبنى ${order.address.building}` : `Building ${order.address.building}`),
+                  order.address?.floor && (isAr ? `طابق ${order.address.floor}` : `Floor ${order.address.floor}`),
+                  order.address?.apartment && (isAr ? `شقة ${order.address.apartment}` : `Apartment ${order.address.apartment}`),
+                  order.address?.landmark,
+                ].filter(Boolean).join(' · ')}</p>
+                {(order.customerName || order.customerPhone) && (
+                  <p>{order.customerName} {order.customerPhone && <bdi dir="ltr">{order.customerPhone}</bdi>}</p>
+                )}
                 {order.address?.details && <p className="italic text-slate-400">"{order.address.details}"</p>}
               </div>
             </div>

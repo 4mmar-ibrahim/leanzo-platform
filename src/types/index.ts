@@ -162,6 +162,7 @@ export interface Order {
   serviceFee: number;
   finalPrice: number;
   currency: string;
+  cancellationSource?: 'admin' | 'customer' | null;
   customerName?: string;
   customerPhone?: string;
   promoCode?: string;

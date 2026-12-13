@@ -19,7 +19,19 @@ export default function AccountOrdersPage() {
   const ArrowIcon = direction === 'rtl' ? ArrowLeft : ArrowRight;
 
   useEffect(() => {
-    fetchMyOrders();
+    void fetchMyOrders();
+    let refreshing = false;
+    function refresh() {
+      if (document.hidden || refreshing) return;
+      refreshing = true;
+      void fetchMyOrders({ silent: true }).finally(() => { refreshing = false; });
+    }
+    const timer = window.setInterval(refresh, 15_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, [fetchMyOrders]);
 
   const [activeTab, setActiveTab] = useState<'all' | 'upcoming' | 'in_progress' | 'completed' | 'cancelled'>('all');

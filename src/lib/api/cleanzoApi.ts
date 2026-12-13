@@ -310,12 +310,13 @@ export const cleanzoApi = {
       removeCoupon?: boolean;
       invoiceAdjustment?: { addition: number; discount: number; reason: string };
       adjustmentOnly?: boolean;
+      orderDetails?: { customerName?: string; customerPhone?: string; address?: Record<string, string> };
       preview?: boolean;
       updatedAt?: string;
     }, isAdmin = false) => apiRequest<T>(`/bookings/${isAdmin ? 'admin/' : ''}${encodeURIComponent(id)}/services`, {
       method: 'PATCH', isAdmin, headers: isAdmin ? undefined : bookingAccessHeaders(id), body: JSON.stringify(data),
     }),
-    getMyBookings: () => apiRequest<Order[]>('/bookings/my'),
+    getMyBookings: () => apiRequest<Order[]>('/bookings/my', { cache: 'no-store' }),
     getBookingById: (id: string, signal?: AbortSignal) => apiRequest<Order>(`/bookings/${id}`, { signal, cache: 'no-store' }),
     submitReview: (id: string, rating: number, comment: string) =>
       apiRequest<{ id: string }>(`/bookings/${encodeURIComponent(id)}/review`, {
@@ -782,6 +783,10 @@ export const cleanzoApi = {
     },
     getOrderById: (orderId: string) =>
       apiRequest<Order>(`/bookings/admin/${orderId}`, { isAdmin: true }),
+    undoOrderCancellation: (id: string, updatedAt?: string) =>
+      apiRequest<Order>(`/bookings/admin/${encodeURIComponent(id)}/undo-cancellation`, {
+        method: 'POST', isAdmin: true, body: JSON.stringify({ updatedAt }),
+      }),
     updateOrderStatus: (orderId: string, status: string, note?: string, approveCancellationRequest?: boolean) =>
       apiRequest<Order>(`/bookings/admin/${orderId}/status`, {
         method: 'PUT',

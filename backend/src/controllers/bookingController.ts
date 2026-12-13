@@ -364,11 +364,55 @@ function customerCanEditServices(booking: { status: string; metadata?: unknown; 
     !(Array.isArray(booking.timeline) && booking.timeline.some(event => event?.status === 'confirmed'));
 }
 
+async function editedOrderDetails(input: unknown, currentAddress: Prisma.JsonValue) {
+  if (input === undefined) return {};
+  const invalid = (message: string) => Object.assign(new Error(message), { statusCode: 422 });
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('بيانات الطلب غير صالحة');
+  const { customerName, customerPhone, address } = input as Record<string, unknown>;
+  const changed: { customerName?: string; customerPhone?: string; address?: Prisma.InputJsonObject } = {};
+  if (customerName !== undefined) {
+    const name = validateCustomerName(customerName);
+    if (!name.isValid) throw invalid(name.message || 'اسم العميل غير صالح');
+    changed.customerName = name.sanitizedName;
+  }
+  if (customerPhone !== undefined) {
+    const phone = validateEgyptianPhone(customerPhone);
+    if (!phone.isValid) throw invalid(phone.message || CANONICAL_PHONE_ERROR_MESSAGE);
+    changed.customerPhone = (customerPhone as string).trim();
+  }
+  if (address !== undefined) {
+    if (!address || typeof address !== 'object' || Array.isArray(address)) throw invalid('العنوان غير صالح');
+    const previous = (currentAddress ?? {}) as Prisma.JsonObject;
+    const updated: Prisma.JsonObject = { ...previous };
+    delete updated.addressId;
+    for (const [key, value] of Object.entries(address)) {
+      if (!['governorate', 'city', 'area', 'building', 'floor', 'apartment', 'landmark', 'details'].includes(key) ||
+          typeof value !== 'string' || value.trim().length > 250) throw invalid('تفاصيل العنوان غير صالحة');
+      updated[key] = value.trim();
+    }
+    if (!updated.governorate || !updated.city || !updated.area) throw invalid('حدد المحافظة والمدينة والشارع أو الحي');
+    if (updated.governorate !== previous.governorate || updated.city !== previous.city) {
+      const governorate = await LocationGovernorate.findOne({
+        $or: [{ name: updated.governorate }, { id: updated.governorate }], active: true,
+      });
+      const city = governorate?.cities.find(item => item.active && (item.name === updated.city || item.id === updated.city));
+      if (!governorate || !city) throw invalid('اختر محافظة ومدينة متاحتين ضمن مناطق التغطية');
+      Object.assign(updated, {
+        governorate: governorate.name, governorateNameSnapshot: governorate.name, governorateId: governorate.id,
+        city: city.name, cityNameSnapshot: city.name, cityId: city.id,
+      });
+    }
+    if ('details' in address && typeof updated.details === 'string') updated.notes = updated.details;
+    changed.address = updated;
+  }
+  return changed;
+}
+
 export async function editBookingServices(req: AuthenticatedRequest & AuthenticatedAdminRequest, res: Response) {
   const id = String(req.params.id);
-  const { services, removeCoupon, preview, updatedAt, invoiceAdjustment, adjustmentOnly } = req.body ?? {};
+  const { services, removeCoupon, preview, updatedAt, invoiceAdjustment, adjustmentOnly, orderDetails } = req.body ?? {};
   const admin = req.admin;
-  if ((invoiceAdjustment !== undefined || adjustmentOnly === true) && !admin) {
+  if ((invoiceAdjustment !== undefined || adjustmentOnly === true || orderDetails !== undefined) && !admin) {
     sendError(res, 'تعديل مبلغ الفاتورة متاح للإدارة فقط', 403);
     return;
   }
@@ -376,7 +420,7 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
     sendError(res, 'أدخل مبالغ صحيحة بالجنيه وبحد أقصى منزلتين عشريتين', 422);
     return;
   }
-  if (adjustmentOnly === true && (invoiceAdjustment === undefined || removeCoupon === true)) {
+  if (adjustmentOnly === true && ((invoiceAdjustment === undefined && orderDetails === undefined) || removeCoupon === true)) {
     sendError(res, 'حدد مبالغ التعديل أو استخدم تعديل الخدمات والكوبون', 422);
     return;
   }
@@ -416,6 +460,7 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
         throw Object.assign(new Error('راجع طلب الإلغاء المعلق قبل تعديل الخدمات'), { statusCode: 409 });
       }
 
+      const details = await editedOrderDetails(orderDetails, booking.address);
       const metadata = (booking.metadata || {}) as Prisma.JsonObject;
       const changeAt = new Date(Math.max(Date.now(), booking.updatedAt.getTime() + 1));
       const previousAdjustment = readInvoiceAdjustment(metadata);
@@ -454,6 +499,17 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
           auditAfter: { ...adjustment, finalPrice, reason },
         });
       };
+      async function notifyCustomer(title?: string, titleEn?: string) {
+        if (!admin || !booking!.customerId) return;
+        await Notification.create({
+          target: 'customer', userId: booking!.customerId, eventId: `order:edited:${id}:${changeAt.toISOString()}`,
+          title: 'تم تعديل حجزك', titleEn: 'Your booking was updated',
+          message: `تم تعديل الحجز #${id}: ${title || getCanonicalBookingServiceTitle(booking)}`,
+          messageEn: `Booking #${id} updated: ${titleEn || getCanonicalBookingServiceTitle(booking, 'en')}`,
+          type: 'order', read: false, link: `/account/orders/${id}`,
+        });
+      }
+
       if (adjustmentOnly === true) {
         const price = (toCents(booking.finalPrice) - toCents(previousAdjustment.addition) +
           toCents(previousAdjustment.discount)) / 100;
@@ -461,9 +517,13 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
         if (preview === true) return { preview: true, ...invoice };
         const updated = await prisma.booking.update({
           where: { id, updatedAt: booking.updatedAt },
-          data: { updatedAt: changeAt, metadata: adjustedMetadata, finalPrice: invoice.finalPrice, totalPrice: invoice.finalPrice },
+          data: {
+            ...details, updatedAt: changeAt, metadata: adjustedMetadata,
+            ...(adjustmentChanged ? { finalPrice: invoice.finalPrice, totalPrice: invoice.finalPrice } : {}),
+          },
         });
         auditInvoice(updated.finalPrice);
+        await notifyCustomer();
         return updated;
       }
 
@@ -540,6 +600,7 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
       const updated = await prisma.booking.update({
         where: { id, updatedAt: booking.updatedAt },
         data: {
+          ...details,
           updatedAt: changeAt,
           serviceId: first.serviceId,
           serviceSnapshot: {
@@ -570,15 +631,7 @@ export async function editBookingServices(req: AuthenticatedRequest & Authentica
         },
       });
       auditInvoice(updated.finalPrice);
-      if (admin && booking.customerId) {
-        await Notification.create({
-          target: 'customer', userId: booking.customerId, eventId: `order:services-edited:${id}:${changeAt.toISOString()}`,
-          title: 'تم تعديل خدمات حجزك', titleEn: 'Your booking services were updated',
-          message: `تم تعديل الحجز #${id}: ${title}`,
-          messageEn: `Booking #${id} updated: ${titleEn}`, type: 'order', read: false,
-          link: `/account/orders/${id}`,
-        });
-      }
+      await notifyCustomer(title, titleEn);
       return updated;
     });
     sendSuccess(res, result);
@@ -1532,7 +1585,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
       return;
     }
 
-    const booking = await Booking.findOne({ id });
+    let booking = await Booking.findOne({ id });
     if (!booking) {
       sendError(res, 'الحجز غير موجود', 404);
       return;
@@ -1815,7 +1868,10 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
     });
 
     // Save the state and its completion counters as one transaction.
-    await inDatabaseTransaction(async () => {
+    const saveStatus = statusKey === 'cancelled'
+      ? (save: () => Promise<void>) => withBookingLock(SCHEDULE_LOCK, save)
+      : inDatabaseTransaction;
+    await saveStatus(async () => {
       // If completed, record completion metadata and update customer totalSpent
       if (statusKey === 'completed') {
         booking.completedAt = new Date();
@@ -1848,6 +1904,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
       } else if (statusKey === 'cancelled') {
         booking.cancelledAt = new Date();
         booking.cancellationSource = 'admin';
+        booking.metadata = { ...booking.metadata, statusBeforeCancellation: prevStatus };
         booking.cancellationReason = note || cancellationRequest?.reason || 'إلغاء بواسطة الإدارة';
       }
 
@@ -1861,7 +1918,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
           },
         };
       }
-      await booking.save(booking.updatedAt);
+      booking = await booking.save(booking.updatedAt);
     });
 
     // Automatic Notification Dispatches for Order Status Change
@@ -1871,7 +1928,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
 
       await Notification.create({
         target: 'admin',
-        eventId: `order:status:admin:${booking.id}:${statusKey}`,
+        eventId: `order:status:admin:${booking.id}:${statusKey}${statusKey === 'cancelled' ? ':' + booking.cancelledAt.toISOString() : ''}`,
         title: `تحديث حالة الطلب #${booking.id}`,
         titleEn: `Order Status #${booking.id}`,
         message: `تم تغيير حالة طلب العميل ${booking.customerName} لخدمة (${canonicalTitleAr}) إلى (${statusLabelsAr[statusKey]})`,
@@ -1886,7 +1943,7 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
         await Notification.create({
           target: 'customer',
           userId: booking.customerId.toString(),
-          eventId: `order:status:cust:${booking.id}:${statusKey}`,
+          eventId: `order:status:cust:${booking.id}:${statusKey}${statusKey === 'cancelled' ? ':' + booking.cancelledAt.toISOString() : ''}`,
           title: notifContent.title,
           titleEn: notifContent.titleEn,
           message: notifContent.message,
@@ -1903,6 +1960,80 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
     sendSuccess(res, booking, `تم تحديث حالة الحجز إلى (${statusLabelsAr[statusKey]}) بنجاح`);
   } catch (err: any) {
     sendError(res, err.code === 'P2025' ? 'تم تغيير الحجز بالفعل. حدّث الصفحة وحاول مرة أخرى.' : err.message, err.code === 'P2025' ? 409 : 500, err.code === 'P2025' ? 'BOOKING_CHANGED' : undefined);
+  }
+}
+
+export async function undoBookingCancellation(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
+  if (req.admin?.role === 'technician' || req.admin?.userType === 'technician') {
+    sendError(res, 'التراجع عن الإلغاء متاح للإدارة فقط', 403);
+    return;
+  }
+  const id = String(req.params.id);
+  try {
+    const booking = await withBookingLock(SCHEDULE_LOCK, async () => {
+      const current = await Booking.findById(id);
+      if (!current) throw Object.assign(new Error('الحجز غير موجود'), { statusCode: 404 });
+      if (current.status !== 'cancelled' || current.cancellationSource !== 'admin' || !current.cancelledAt ||
+          (req.body?.updatedAt && req.body.updatedAt !== current.updatedAt.toISOString())) {
+        throw Object.assign(new Error('الحجز تغيّر أو لم يعد قابلًا للتراجع عن الإلغاء'), { statusCode: 409 });
+      }
+      const events: ITimelineEvent[] = Array.isArray(current.timeline) ? current.timeline : [];
+      const lastCancellation = events.map(event => event.status).lastIndexOf('cancelled');
+      const previous = current.metadata?.statusBeforeCancellation ??
+        (lastCancellation > 0 ? events[lastCancellation - 1].status : undefined);
+      if (!['pending', 'confirmed', 'assigned', 'on_the_way', 'in_progress'].includes(previous)) {
+        throw Object.assign(new Error('تعذر تحديد حالة الحجز قبل الإلغاء'), { statusCode: 409 });
+      }
+      const compositeServices = current.serviceSnapshot?.services || current.metadata?.services;
+      const interval = getBookingTimeInterval(current);
+      await assertSlotAvailability({
+        dateStr: current.date,
+        timeStr: current.scheduledStart || current.timeSlotStart || current.time,
+        serviceId: current.serviceId,
+        serviceIds: current.metadata?.serviceIds,
+        category: current.category,
+        customDuration: interval.endMin - interval.startMin,
+        compositeServices,
+        excludeBookingId: id,
+        technicianId: current.assignedTechnicianId || current.technician?.id,
+        vehiclePlate: current.metadata?.vehicleDetails?.plateNumber || current.vehicleDetails?.plateNumber,
+        restoringCancellation: true,
+      });
+      const cancellationEvent = new Date(current.cancelledAt).toISOString();
+      const { statusBeforeCancellation, cancelledAt, cancellationReason, cancellationSource, ...metadata } = current.metadata || {};
+      if (metadata.cancellationRequest?.status === 'approved') {
+        metadata.cancellationRequest = {
+          ...metadata.cancellationRequest, status: 'closed', resolvedAt: new Date().toISOString(),
+        };
+      }
+      appendTimelineEvent(current, {
+        status: previous, label: 'تم التراجع عن الإلغاء', labelEn: 'Cancellation undone',
+        timestamp: new Date().toISOString(), completed: true,
+        changedBy: req.admin?.name || 'admin',
+      });
+      const restored = await prisma.booking.update({
+        where: { id, updatedAt: current.updatedAt },
+        data: {
+          status: previous, metadata, timeline: current.timeline,
+          updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)),
+        },
+      });
+      Object.assign(req, { auditBefore: { status: 'cancelled' }, auditAfter: { status: previous } });
+      if (current.customerId) {
+        await Notification.create({
+          target: 'customer', userId: String(current.customerId), eventId: `order:cancel-undone:${id}:${cancellationEvent}`,
+          title: 'تم استرجاع حجزك', titleEn: 'Your booking was restored',
+          message: `تم التراجع عن إلغاء الحجز #${id}: ${getCanonicalBookingServiceTitle(current)}`,
+          messageEn: `Cancellation undone for booking #${id}: ${getCanonicalBookingServiceTitle(current, 'en')}`,
+          type: 'order', read: false, link: `/account/orders/${id}`,
+        });
+      }
+      return restored;
+    });
+    sendSuccess(res, booking);
+  } catch (error: any) {
+    sendError(res, error.code === 'P2025' ? 'تغيّر الحجز. حدّث الصفحة وحاول مرة أخرى.' :
+      error.message || 'تعذر التراجع عن الإلغاء', error.statusCode || 409, error.code);
   }
 }
 

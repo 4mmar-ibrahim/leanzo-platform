@@ -29,6 +29,12 @@ function initialItems(order: Order): Item[] {
     packageId: order.packageId || order.packageSnapshot?.id, addonIds: order.addons?.map(addon => addon.id) ?? [] }];
 }
 
+const addressFields = [
+  ['governorate', 'المحافظة'], ['city', 'المدينة'], ['area', 'الشارع / الحي'],
+  ['building', 'المبنى'], ['floor', 'الطابق'], ['apartment', 'الشقة'],
+  ['landmark', 'علامة مميزة'], ['details', 'ملاحظات العنوان'],
+] as const;
+
 const field = 'min-h-11 w-full rounded-xl border border-slate-200 bg-white px-2 text-sm dark:border-slate-700 dark:bg-slate-800';
 
 export function EditBookingServices({ order, isAdmin, isAr = true, onClose, onSaved }: {
@@ -39,6 +45,20 @@ export function EditBookingServices({ order, isAdmin, isAr = true, onClose, onSa
   const [catalogRetry, setCatalogRetry] = useState(0);
   const [catalog, setCatalog] = useState<Service[]>([]);
   const [items, setItems] = useState(() => initialItems(order));
+  const [customerName, setCustomerName] = useState(order.customerName || '');
+  const [customerPhone, setCustomerPhone] = useState(order.customerPhone || '');
+  const [address, setAddress] = useState(() => Object.fromEntries(
+    addressFields.map(([key]) => [key, order.address?.[key] || '']),
+  ));
+  const changedAddress = Object.fromEntries(addressFields
+    .filter(([key]) => address[key].trim() !== (order.address?.[key] || ''))
+    .map(([key]) => [key, address[key].trim()]));
+  const orderDetails = {
+    ...(customerName.trim() !== (order.customerName || '') ? { customerName: customerName.trim() } : {}),
+    ...(customerPhone.trim() !== (order.customerPhone || '') ? { customerPhone: customerPhone.trim() } : {}),
+    ...(Object.keys(changedAddress).length ? { address: changedAddress } : {}),
+  };
+  const detailsChanged = Object.keys(orderDetails).length > 0;
   const [removeCoupon, setRemoveCoupon] = useState(false);
   const savedAdjustment = order.metadata?.invoiceAdjustment;
   const [addition, setAddition] = useState(String(savedAdjustment?.addition ?? ''));
@@ -83,7 +103,9 @@ export function EditBookingServices({ order, isAdmin, isAr = true, onClose, onSa
         removeCoupon, preview, updatedAt: order.updatedAt,
         ...(isAdmin ? {
           invoiceAdjustment: { addition: Number(addition), discount: Number(deduction), reason },
-          adjustmentOnly: adjustmentChanged && !removeCoupon && JSON.stringify(items) === JSON.stringify(initialItems(order)),
+          adjustmentOnly: (adjustmentChanged || detailsChanged) && !removeCoupon &&
+            JSON.stringify(items) === JSON.stringify(initialItems(order)),
+          ...(detailsChanged ? { orderDetails } : {}),
         } : {}),
       };
       if (preview) setQuote(await cleanzoApi.bookings.editServices<Quote>(order.id, data, isAdmin));
@@ -112,6 +134,25 @@ export function EditBookingServices({ order, isAdmin, isAr = true, onClose, onSa
         </Button>
       </header>
       <div className="space-y-3">
+        {isAdmin && (
+          <section className="space-y-3 rounded-2xl border border-slate-200 p-3 dark:border-slate-700">
+            <h3 className="text-sm font-bold">بيانات الحجز وعنوان التنفيذ</h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="grid gap-1 text-xs font-bold">اسم العميل
+                <input className={field} disabled={Boolean(busy)} value={customerName}
+                  onChange={event => { setCustomerName(event.target.value); resetQuote(); }} />
+              </label>
+              <label className="grid gap-1 text-xs font-bold">هاتف التواصل للطلب
+                <input className={field} type="tel" dir="ltr" disabled={Boolean(busy)} value={customerPhone}
+                  onChange={event => { setCustomerPhone(event.target.value); resetQuote(); }} />
+              </label>
+              {addressFields.map(([key, label]) => <label key={key} className="grid gap-1 text-xs font-bold">{label}
+                <input className={field} maxLength={250} disabled={Boolean(busy)} value={address[key]}
+                  onChange={event => { setAddress({ ...address, [key]: event.target.value }); resetQuote(); }} />
+              </label>)}
+            </div>
+          </section>
+        )}
         {items.map((item, index) => {
           const service = catalog.find(entry => entry.id === item.serviceId);
           const update = (change: Partial<Item>) => updateItems(items.map((entry, i) => i === index ? { ...entry, ...change } : entry));
