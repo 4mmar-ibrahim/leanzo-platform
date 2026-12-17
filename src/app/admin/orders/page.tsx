@@ -121,8 +121,8 @@ export default function AdminOrdersPage() {
 
   const [filterValues, setFilterValues] = useState<GlobalFilterValues>(() => ({
     search: '',
-    datePreset: 'today',
-    ...computeDatesForPreset('today'),
+    datePreset: 'all',
+    ...computeDatesForPreset('all'),
     status: 'all',
     dynamicFilters: {},
     sortBy: 'createdAt',
