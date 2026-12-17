@@ -27,6 +27,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     initAdminAuth();
   }, [initAdminAuth]);
 
+  useEffect(() => {
+    if (adminAuthStatus !== 'AUTHENTICATED') return;
+    const refreshPermissions = () => { if (!document.hidden) void refreshCurrentAdmin(); };
+    refreshPermissions();
+    document.addEventListener('visibilitychange', refreshPermissions);
+    const timer = window.setInterval(refreshPermissions, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshPermissions);
+      window.clearInterval(timer);
+    };
+  }, [adminAuthStatus, refreshCurrentAdmin]);
+
   // Sync admin theme independently on mount and preserve client public theme
   useEffect(() => {
     const savedAdminTheme = (localStorage.getItem('cleanzo-admin-theme') as 'light' | 'dark') || 'light';

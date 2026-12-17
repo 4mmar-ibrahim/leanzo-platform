@@ -22,7 +22,7 @@ import { AuditLog } from '../models/AuditLog.js';
 import { Notification } from '../models/Notification.js';
 import { Booking } from '../models/Booking.js';
 import { validateEgyptianPhone, CANONICAL_PHONE_ERROR_MESSAGE, CANONICAL_PHONE_ERROR_CODE } from '../utils/phoneValidator.js';
-import { SCHEDULE_LOCK, withBookingLock } from '../services/availabilityService.js';
+import { getExclusiveAppointmentDateEnd, SCHEDULE_LOCK, withBookingLock } from '../services/availabilityService.js';
 
 function timeStringToMinutes(timeStr: string): number {
   if (!timeStr) return 0;
@@ -603,7 +603,11 @@ export async function getAllVisitsAdmin(req: AuthenticatedAdminRequest, res: Res
     const where: any = {};
     if (date) where.date = String(date);
     else if (dateFrom || dateTo) {
-      where.date = { ...(dateFrom ? { gte: String(dateFrom) } : {}), ...(dateTo ? { lte: String(dateTo) } : {}) };
+      const exclusiveEnd = getExclusiveAppointmentDateEnd(dateTo);
+      where.date = {
+        ...(dateFrom ? { gte: String(dateFrom) } : {}),
+        ...(exclusiveEnd ? { lt: exclusiveEnd } : dateTo ? { lte: String(dateTo) } : {}),
+      };
     }
     if (status && status !== 'all') where.status = String(status);
     if (serviceId) where.serviceId = String(serviceId);

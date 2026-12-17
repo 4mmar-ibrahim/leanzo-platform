@@ -50,6 +50,7 @@ export const PERMISSION_MODULES: PermissionModuleDef[] = [
     nameAr: 'الطلبات والحجوزات',
     descriptionAr: 'إدارة وتعيين وتتبع حجوزات العملاء',
     actions: [
+      { id: 'calendar', token: 'orders.view_calendar', nameAr: 'عرض جدول المواعيد' },
       { id: 'view', token: 'orders.view', nameAr: 'عرض الحجوزات والطلبات' },
       { id: 'create', token: 'orders.create', nameAr: 'إنشاء حجز / طلب يدوي' },
       { id: 'edit', token: 'orders.edit', nameAr: 'تعديل بيانات الحجز' },
@@ -206,6 +207,20 @@ export function hasPermission(admin: AdminUser | null | undefined, permissionTok
   return level === 'edit';
 }
 
+const orderStatusPermissions: Record<string, string[]> = {
+  confirmed: ['receive'],
+  assigned: ['assign', 'assign_technician', 'change_technician'],
+  on_the_way: ['start_execution'],
+  in_progress: ['start_execution'],
+  completed: ['mark_finished', 'complete'],
+  cancelled: ['cancel'],
+};
+
+export function canSetOrderStatus(admin: AdminUser | null | undefined, status: string): boolean {
+  return ['status', 'edit', 'manage', ...(orderStatusPermissions[status] ?? [])]
+    .some(action => hasPermission(admin, `orders.${action}`));
+}
+
 export interface TechnicianPermissionGroup {
   id: string;
   titleAr: string;
@@ -222,6 +237,7 @@ export const TECHNICIAN_PERMISSION_GROUPS: TechnicianPermissionGroup[] = [
     titleAr: 'العرض وبيانات الطلب (View & Details)',
     permissions: [
       { token: 'orders.view_assigned', labelAr: 'عرض الطلبات المسندة فقط' },
+      { token: 'orders.view_calendar', labelAr: 'عرض جدول المواعيد', descriptionAr: 'عرض مواعيد الحجوزات المسندة للفني' },
       { token: 'orders.view_details', labelAr: 'عرض تفاصيل الطلب' },
       { token: 'orders.view_customer', labelAr: 'عرض اسم العميل' },
       { token: 'orders.view_customer_phone', labelAr: 'عرض رقم هاتف العميل' },
@@ -317,6 +333,14 @@ export function canAccessRoute(admin: AdminUser | null | undefined, pathname: st
   if (!admin) return false;
   if (admin.role === 'owner' || admin.role === 'super_admin') return true;
 
+  const technician = admin.userType === 'technician' || admin.role === 'technician';
+  if (pathname === '/admin/calendar' || pathname === '/admin/calendar/') {
+    if (technician) {
+      return ['orders.view_calendar', 'orders.*', '*'].some(token => admin.granularPermissions?.includes(token));
+    }
+    return hasPermission(admin, 'orders.view_calendar') || hasPermission(admin, 'dashboard.view');
+  }
+
   // Technician users: strictly isolated to orders by default
   if (admin.userType === 'technician' || admin.role === 'technician') {
     if (pathname === '/admin' || pathname === '/admin/') {
@@ -324,7 +348,8 @@ export function canAccessRoute(admin: AdminUser | null | undefined, pathname: st
     }
     if (pathname.startsWith('/admin/orders')) {
       const perms = admin.granularPermissions || [];
-      return perms.includes('orders.view_assigned') || perms.includes('orders.view') || perms.includes('orders.*') || perms.includes('*');
+      return (pathname.replace(/\/$/, '') !== '/admin/orders' && perms.includes('orders.view_calendar')) ||
+        perms.includes('orders.view_assigned') || perms.includes('orders.view_details') || perms.includes('orders.view') || perms.includes('orders.*') || perms.includes('*');
     }
     const token = getRequiredPermissionForRoute(pathname);
     return (admin.granularPermissions || []).includes(token) || (admin.granularPermissions || []).includes('*');
@@ -342,12 +367,14 @@ export function getFirstAllowedRoute(admin: AdminUser | null | undefined): strin
   if (admin.role === 'owner' || admin.role === 'super_admin') return '/admin';
 
   if (admin.userType === 'technician' || admin.role === 'technician') {
-    return '/admin/orders';
+    return !canAccessRoute(admin, '/admin/orders') && canAccessRoute(admin, '/admin/calendar')
+      ? '/admin/calendar' : '/admin/orders';
   }
 
   const candidateRoutes = [
     { path: '/admin', token: 'dashboard.view' },
     { path: '/admin/orders', token: 'orders.view' },
+    { path: '/admin/calendar', token: 'orders.view_calendar' },
     { path: '/admin/subscriptions', token: 'subscriptions.view' },
     { path: '/admin/customers', token: 'customers.view' },
     { path: '/admin/services', token: 'services.view' },

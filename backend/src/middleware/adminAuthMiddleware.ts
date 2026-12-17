@@ -159,7 +159,8 @@ export function authorize(module: string, action: string = 'view') {
               'orders.status',
               'orders.add_note',
               'orders.edit_note',
-            ].includes(p));
+            ].includes(p)) || (action === 'status' &&
+              ['orders.assign', 'orders.assign_technician', 'orders.change_technician'].some(token => perms.includes(token)));
           } else if (action === 'assign') {
             hasOrderActionPrivilege = hasEditPrivilege || perms.includes('orders.assign_technician') || perms.includes('orders.change_technician') || perms.includes('orders.assign');
           } else if (action === 'delete') {

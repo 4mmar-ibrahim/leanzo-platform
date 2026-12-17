@@ -32,6 +32,9 @@ router.get(
       perms.includes('orders.view') ||
       perms.includes('orders.edit') ||
       perms.includes('orders.assign') ||
+      perms.includes('orders.assign_technician') ||
+      perms.includes('orders.change_technician') ||
+      perms.includes('orders.manage') ||
       perms.includes('orders.*') ||
       perms.includes('*')
     ) {

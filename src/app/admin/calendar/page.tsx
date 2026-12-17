@@ -34,7 +34,7 @@ import { SubscriptionVisitDetailsModal } from '@/components/admin/orders/Subscri
 import { cleanzoApi } from '@/lib/api/cleanzoApi';
 import { useOrderStore } from '@/store/useOrderStore';
 import { useAdminStore } from '@/store/useAdminStore';
-import { hasPermission } from '@/lib/permissions';
+import { canSetOrderStatus, hasPermission } from '@/lib/permissions';
 import { Order, OrderStatus, TechnicianExtended } from '@/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -112,12 +112,14 @@ export default function AdminCalendarPage() {
   const [technicianOptions, setTechnicianOptions] = useState<TechnicianExtended[]>([]);
   const [technicianLoad, setTechnicianLoad] = useState<'loading' | 'ready' | 'error'>('loading');
   const currentAdmin = useAdminStore((state) => state.currentAdmin);
-  const canChangeStatus = ['status', 'edit', 'manage'].some(action => hasPermission(currentAdmin, `orders.${action}`));
-  const canAssign = ['assign', 'assign_technician', 'change_technician', 'edit', 'manage']
-    .some(action => hasPermission(currentAdmin, `orders.${action}`));
+  const technician = currentAdmin?.userType === 'technician' || currentAdmin?.role === 'technician';
+  const canChangeStatus = (status: OrderStatus) => canSetOrderStatus(currentAdmin, status);
+  const canReopen = ['reopen', 'edit', 'manage'].some(action => hasPermission(currentAdmin, `orders.${action}`));
   const bookingStatus = selectedBooking?.status;
   const hasTechnician = Boolean(selectedBooking?.technician?.id ||
     (selectedBooking as (Order & { assignedTechnicianId?: string }) | null)?.assignedTechnicianId);
+  const canAssign = ['assign', hasTechnician ? 'change_technician' : 'assign_technician', 'edit', 'manage']
+    .some(action => hasPermission(currentAdmin, `orders.${action}`));
   const nextAction = bookingStatus === 'pending'
     ? { status: 'confirmed', label: 'تأكيد الموعد' } as const
     : hasTechnician && (bookingStatus === 'assigned' || bookingStatus === 'on_the_way' || bookingStatus === 'confirmed')
@@ -130,6 +132,7 @@ export default function AdminCalendarPage() {
   const approvalPending = selectedBooking?.metadata?.cancellationRequest?.status === 'pending';
   const [selectedVisit, setSelectedVisit] = useState<CalendarVisit | null>(null);
   const [visits, setVisits] = useState<CalendarVisit[]>([]);
+  const [ordersFailed, setOrdersFailed] = useState(false);
   const [orders, setOrders] = useState<Order[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [showCancelled, setShowCancelled] = useState<boolean>(false);
@@ -146,6 +149,7 @@ export default function AdminCalendarPage() {
   const fetchCalendarOrders = useCallback(async () => {
     const requestId = ++calendarRequest.current;
     setIsLoading(true);
+    setOrdersFailed(false);
     // Include the adjacent dates visible in the first and last weeks of the month.
     const dateFrom = formatYYYYMMDD(new Date(Date.UTC(currentYear, currentMonthIndex, -5)));
     const dateTo = formatYYYYMMDD(new Date(Date.UTC(currentYear, currentMonthIndex + 1, 6)));
@@ -178,16 +182,17 @@ export default function AdminCalendarPage() {
       return results;
     };
 
-    const [ordersResult, visitsResult] = await Promise.allSettled([loadOrders(), loadVisits()]);
+    const [ordersResult, visitsResult] = await Promise.allSettled([loadOrders(), technician ? Promise.resolve([]) : loadVisits()]);
     if (requestId !== calendarRequest.current) return;
     if (ordersResult.status === 'fulfilled') {
       setOrders(ordersResult.value);
     } else {
-      setOrders(useOrderStore.getState().orders);
+      setOrders([]);
+      setOrdersFailed(true);
     }
     setVisits(visitsResult.status === 'fulfilled' ? visitsResult.value : []);
     setIsLoading(false);
-  }, [currentYear, currentMonthIndex]);
+  }, [currentYear, currentMonthIndex, technician]);
 
   useEffect(() => {
     void fetchCalendarOrders();
@@ -410,10 +415,12 @@ export default function AdminCalendarPage() {
     }
   };
 
-  const handleUpdateStatus = (orderId: string, newStatus: OrderStatus) =>
-    runBookingAction(orderId, () => cleanzoApi.admin.updateOrderStatus(
+  const handleUpdateStatus = (orderId: string, newStatus: OrderStatus) => {
+    if (!canChangeStatus(newStatus)) return;
+    return runBookingAction(orderId, () => cleanzoApi.admin.updateOrderStatus(
       orderId, newStatus, undefined, newStatus === 'cancelled' && approvalPending ? true : undefined,
     ), 'تم تحديث حالة الموعد بنجاح');
+  };
 
   const openTechnicianSelection = async () => {
     setTechnicianId('');
@@ -970,6 +977,11 @@ export default function AdminCalendarPage() {
         isOpen={Boolean(selectedVisit)}
         onClose={() => setSelectedVisit(null)}
       />
+      {ordersFailed && <p role="alert" className="rounded-xl border p-3 text-sm">
+        تعذر تحميل الحجوزات. <button type="button" className="min-h-11 px-2 font-bold text-sky-600"
+          onClick={() => void fetchCalendarOrders()}>إعادة المحاولة</button>
+      </p>}
+
       {selectedBooking && (
         <dialog
           ref={bookingDialogRef}
@@ -1074,14 +1086,14 @@ export default function AdminCalendarPage() {
                     {hasTechnician ? 'تغيير الفني' : 'تعيين فني'}
                   </button>
                 )}
-                {canChangeStatus && bookingStatus === 'assigned' && hasTechnician && (
+                {canChangeStatus('on_the_way') && bookingStatus === 'assigned' && hasTechnician && (
                   <button type="button" disabled={updatingStatus}
                     onClick={() => void handleUpdateStatus(selectedBooking.id, 'on_the_way')}
                     className="min-h-11 rounded-xl bg-sky-600 px-3 text-xs font-bold text-white disabled:opacity-50">
                     الفني في الطريق
                   </button>
                 )}
-                {canChangeStatus && nextAction && (
+                {nextAction && canChangeStatus(nextAction.status) && (
                   <button
                     onClick={() => handleUpdateStatus(selectedBooking.id, nextAction.status)}
                     disabled={updatingStatus}
@@ -1090,7 +1102,13 @@ export default function AdminCalendarPage() {
                     {nextAction.label}
                   </button>
                 )}
-                {canChangeStatus && canCancelBooking && (
+                {canReopen && bookingStatus === 'cancelled' && selectedBooking.cancellationSource === 'admin' && (
+                  <Link href={`/admin/orders/${selectedBooking.id}#undo-cancellation`}
+                    className="inline-flex min-h-11 items-center rounded-xl border px-3 text-xs font-bold">
+                    التراجع عن الإلغاء
+                  </Link>
+                )}
+                {canChangeStatus('cancelled') && canCancelBooking && (
                   <button
                     onClick={() => handleUpdateStatus(selectedBooking.id, 'cancelled')}
                     disabled={updatingStatus}

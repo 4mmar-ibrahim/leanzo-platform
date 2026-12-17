@@ -583,7 +583,7 @@ export const cleanzoApi = {
         method: 'POST',
         isAdmin: true,
       }),
-    getMe: () => apiRequest<AdminUser>('/auth/admin/me', { isAdmin: true }),
+    getMe: () => apiRequest<AdminUser>('/auth/admin/me', { isAdmin: true, cache: 'no-store' }),
     updateOwnerProfile: (data: { name?: string; email?: string; phone?: string }) =>
       apiRequest<AdminUser>('/auth/admin/owner/profile', {
         method: 'PUT',

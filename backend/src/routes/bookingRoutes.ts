@@ -38,7 +38,7 @@ router.post(['/:id/reschedule', '/reschedule/:id'], optionalCustomerAuth, resche
 // Admin Booking & Order management endpoints (Registered BEFORE /:id wildcard)
 router.get('/admin/all', authenticateAdmin, authorize('orders', 'view'), getAllBookingsAdmin);
 router.get('/admin/:id', authenticateAdmin, authorize('orders', 'view'), getBookingById);
-router.put('/admin/:id/status', authenticateAdmin, authorize('orders', 'edit'), recordAuditLog('update_order_status', 'orders'), updateBookingStatus);
+router.put('/admin/:id/status', authenticateAdmin, authorize('orders', 'status'), recordAuditLog('update_order_status', 'orders'), updateBookingStatus);
 router.post('/admin/:id/undo-cancellation', authenticateAdmin, authorize('orders', 'edit'),
   recordAuditLog('undo_order_cancellation', 'orders'), undoBookingCancellation);
 router.patch('/admin/:id/services', authenticateAdmin, authorize('orders', 'edit'), recordAuditLog('edit_booking_services', 'orders'), editBookingServices);
@@ -50,7 +50,7 @@ router.delete('/admin/:id', authenticateAdmin, authorize('orders', 'delete'), re
 // Fallback / root endpoints
 router.get('/', authenticateAdmin, authorize('orders', 'view'), getAllBookingsAdmin);
 router.get('/:id', authenticateCustomer, getBookingById);
-router.put('/:id/status', authenticateAdmin, authorize('orders', 'edit'), recordAuditLog('update_order_status', 'orders'), updateBookingStatus);
+router.put('/:id/status', authenticateAdmin, authorize('orders', 'status'), recordAuditLog('update_order_status', 'orders'), updateBookingStatus);
 router.delete('/:id', authenticateAdmin, authorize('orders', 'delete'), recordAuditLog('delete_order', 'orders'), deleteBookingAdmin);
 
 export default router;

@@ -756,6 +756,14 @@ export function isBookingDate(value: unknown): value is string {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+// Date fields are strings. An exclusive next-day bound also includes legacy ISO timestamps.
+export function getExclusiveAppointmentDateEnd(day: unknown): string | undefined {
+  if (!isBookingDate(day)) return undefined;
+  const next = new Date(day);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
 function isBookingTime(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const parts = value.trim().split(/\s*[–—-]\s*/);

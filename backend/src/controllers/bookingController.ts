@@ -15,6 +15,7 @@ import { AuditLog } from '../models/AuditLog.js';
 import { auditService } from '../services/auditService.js';
 import {
   assertSlotAvailability,
+  getExclusiveAppointmentDateEnd,
   withBookingLock,
   SCHEDULE_LOCK,
   mapCategoryCanonical,
@@ -1234,6 +1235,7 @@ export async function getBookingById(req: AuthenticatedRequest, res: Response): 
         const canView =
           perms.includes('orders.view_details') ||
           perms.includes('orders.view_assigned') ||
+          perms.includes('orders.view_calendar') ||
           perms.includes('orders.view') ||
           perms.includes('orders.*') ||
           perms.includes('*');
@@ -1413,6 +1415,7 @@ export async function getAllBookingsAdmin(req: AuthenticatedAdminRequest, res: R
     if (isTechUser) {
       const canView =
         perms.includes('orders.view_assigned') ||
+        perms.includes('orders.view_calendar') ||
         perms.includes('orders.view') ||
         perms.includes('orders.*') ||
         perms.includes('*');
@@ -1454,7 +1457,9 @@ export async function getAllBookingsAdmin(req: AuthenticatedAdminRequest, res: R
     if (bFrom || bTo) {
       filter.date = {};
       if (bFrom) filter.date.$gte = String(bFrom);
-      if (bTo) filter.date.$lte = String(bTo);
+      const exclusiveEnd = getExclusiveAppointmentDateEnd(bTo);
+      if (exclusiveEnd) filter.date.$lt = exclusiveEnd;
+      else if (bTo) filter.date.$lte = String(bTo);
     } else if (date) {
       filter.date = date;
     }
@@ -1574,6 +1579,12 @@ export async function getAllBookingsAdmin(req: AuthenticatedAdminRequest, res: R
   }
 }
 
+function technicianOwnsOrder(admin: NonNullable<AuthenticatedAdminRequest['admin']>, order: any) {
+  const techId = admin.technicianId || String(admin._id);
+  return order.assignedTechnicianId === techId || order.technician?.id === techId ||
+    Boolean(admin.phone && order.technician?.phone === admin.phone);
+}
+
 export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
     const { id } = req.params;
@@ -1621,91 +1632,29 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
         sendError(res, 'ليس لديك صلاحية لتعديل طلب غير مسند إليك', 403, 'FORBIDDEN_NOT_YOUR_ORDER');
         return;
       }
+    }
 
-      const hasGranular = Array.isArray(perms) && perms.length > 0;
-      const roleOrLegacyCanEdit = (req.admin?.permissions as any)?.orders === 'edit' || req.admin?.role === 'owner' || (!hasGranular && req.admin?.role === 'technician');
-
-      // Check granular status permissions (Section 11, 12, 13)
-      if (status === 'confirmed') {
-        const canReceive = perms.includes('orders.receive') || perms.includes('orders.edit') || perms.includes('orders.manage') || perms.includes('*') || (!hasGranular && roleOrLegacyCanEdit);
-        if (!canReceive) {
-          auditService.log({
-            actorId: req.admin?._id?.toString() || 'anonymous',
-            actorName: req.admin?.name || req.admin?.username || 'Technician',
-            actorRole: 'technician',
-            action: 'unauthorized_status_change_attempt',
-            module: 'orders',
-            entityType: 'Booking',
-            entityId: booking.id,
-            target: booking.id,
-            status: 'warning',
-            details: 'محاولة استلام طلب دون امتلاك صلاحية orders.receive',
-          });
-          sendError(res, 'تم رفض العملية: ليس لديك صلاحية استلام الطلب (orders.receive)', 403, 'FORBIDDEN_RECEIVE_PERMISSION');
-          return;
-        }
-      } else if (status === 'in_progress') {
-        const canStart = perms.includes('orders.start_execution') || perms.includes('orders.edit') || perms.includes('orders.manage') || perms.includes('*') || (!hasGranular && roleOrLegacyCanEdit);
-        if (!canStart) {
-          auditService.log({
-            actorId: req.admin?._id?.toString() || 'anonymous',
-            actorName: req.admin?.name || req.admin?.username || 'Technician',
-            actorRole: 'technician',
-            action: 'unauthorized_status_change_attempt',
-            module: 'orders',
-            entityType: 'Booking',
-            entityId: booking.id,
-            target: booking.id,
-            status: 'warning',
-            details: 'محاولة بدء تنفيذ طلب دون امتلاك صلاحية orders.start_execution',
-          });
-          sendError(res, 'تم رفض العملية: ليس لديك صلاحية بدء تنفيذ الطلب (orders.start_execution)', 403, 'FORBIDDEN_START_PERMISSION');
-          return;
-        }
-      } else if (status === 'completed') {
-        const canFinish = perms.includes('orders.mark_finished') || perms.includes('orders.complete') || perms.includes('orders.edit') || perms.includes('orders.manage') || perms.includes('*') || (!hasGranular && roleOrLegacyCanEdit);
-        if (!canFinish) {
-          auditService.log({
-            actorId: req.admin?._id?.toString() || 'anonymous',
-            actorName: req.admin?.name || req.admin?.username || 'Technician',
-            actorRole: 'technician',
-            action: 'unauthorized_status_change_attempt',
-            module: 'orders',
-            entityType: 'Booking',
-            entityId: booking.id,
-            target: booking.id,
-            status: 'warning',
-            details: 'محاولة إنهاء/إكمال طلب دون امتلاك صلاحية orders.mark_finished',
-          });
-          sendError(res, 'تم رفض العملية: ليس لديك صلاحية إنهاء أو إكمال الطلب (orders.mark_finished)', 403, 'FORBIDDEN_FINISH_PERMISSION');
-          return;
-        }
-      } else if (status === 'cancelled') {
-        const canCancel = perms.includes('orders.cancel') || perms.includes('orders.edit') || perms.includes('orders.manage') || perms.includes('*') || (!hasGranular && roleOrLegacyCanEdit);
-        if (!canCancel) {
-          auditService.log({
-            actorId: req.admin?._id?.toString() || 'anonymous',
-            actorName: req.admin?.name || req.admin?.username || 'Technician',
-            actorRole: 'technician',
-            action: 'unauthorized_status_change_attempt',
-            module: 'orders',
-            entityType: 'Booking',
-            entityId: booking.id,
-            target: booking.id,
-            status: 'warning',
-            details: 'محاولة إلغاء طلب دون امتلاك صلاحية orders.cancel',
-          });
-          sendError(res, 'تم رفض العملية: ليس لديك صلاحية إلغاء الطلب (orders.cancel)', 403, 'FORBIDDEN_CANCEL_PERMISSION');
-          return;
-        }
+    const workflowPermissions: Record<BookingStatus, string[]> = {
+      pending: [],
+      confirmed: ['receive'],
+      assigned: ['assign', 'assign_technician', 'change_technician'],
+      on_the_way: ['start_execution'],
+      in_progress: ['start_execution'],
+      completed: ['mark_finished', 'complete'],
+      cancelled: ['cancel'],
+    };
+    const hasOrderPermission = (...actions: string[]) =>
+      ['*', 'orders.*', 'orders.edit', 'orders.manage', ...actions.map(action => `orders.${action}`)]
+        .some(token => perms.includes(token));
+    const isOwner = req.admin?.role === 'owner' || req.admin?.role === 'super_admin';
+    if (!isOwner && perms.length > 0) {
+      if (!hasOrderPermission('status', ...workflowPermissions[status as BookingStatus])) {
+        sendError(res, 'ليس لديك صلاحية لنقل الطلب إلى هذه الحالة', 403, 'FORBIDDEN_ORDER_STATUS');
+        return;
       }
-
-      if (note && note.trim()) {
-        const canAddNote = perms.includes('orders.add_note') || perms.includes('orders.edit_note') || perms.includes('orders.edit') || perms.includes('*') || (!hasGranular && roleOrLegacyCanEdit);
-        if (!canAddNote) {
-          sendError(res, 'تم رفض العملية: ليس لديك صلاحية إضافة ملاحظات على الطلب (orders.add_note)', 403, 'FORBIDDEN_NOTE_PERMISSION');
-          return;
-        }
+      if (note && !hasOrderPermission('add_note', 'edit_note')) {
+        sendError(res, 'ليس لديك صلاحية إضافة ملاحظات على الطلب', 403, 'FORBIDDEN_NOTE_PERMISSION');
+        return;
       }
     }
 
@@ -1957,15 +1906,19 @@ export async function updateBookingStatus(req: AuthenticatedAdminRequest, res: R
       console.warn('Non-critical: Order status notification dispatch error:', notifErr);
     }
 
-    sendSuccess(res, booking, `تم تحديث حالة الحجز إلى (${statusLabelsAr[statusKey]}) بنجاح`);
+    sendSuccess(res, isTechUser ? { id: booking.id, status: booking.status, timeline: booking.timeline } : booking, `تم تحديث حالة الحجز إلى (${statusLabelsAr[statusKey]}) بنجاح`);
   } catch (err: any) {
     sendError(res, err.code === 'P2025' ? 'تم تغيير الحجز بالفعل. حدّث الصفحة وحاول مرة أخرى.' : err.message, err.code === 'P2025' ? 409 : 500, err.code === 'P2025' ? 'BOOKING_CHANGED' : undefined);
   }
 }
 
 export async function undoBookingCancellation(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
-  if (req.admin?.role === 'technician' || req.admin?.userType === 'technician') {
-    sendError(res, 'التراجع عن الإلغاء متاح للإدارة فقط', 403);
+  const admin = req.admin;
+  const technician = admin?.role === 'technician' || admin?.userType === 'technician';
+  const permissions = admin?.granularPermissions ?? [];
+  if ((technician || permissions.length > 0) && admin?.role !== 'owner' && admin?.role !== 'super_admin' &&
+      !['orders.reopen', 'orders.edit', 'orders.manage', 'orders.*', '*'].some(token => permissions.includes(token))) {
+    sendError(res, 'ليس لديك صلاحية إعادة فتح الطلب', 403);
     return;
   }
   const id = String(req.params.id);
@@ -1973,6 +1926,9 @@ export async function undoBookingCancellation(req: AuthenticatedAdminRequest, re
     const booking = await withBookingLock(SCHEDULE_LOCK, async () => {
       const current = await Booking.findById(id);
       if (!current) throw Object.assign(new Error('الحجز غير موجود'), { statusCode: 404 });
+      if (technician && admin && !technicianOwnsOrder(admin, current)) {
+        throw Object.assign(new Error('الطلب غير مسند إليك'), { statusCode: 403 });
+      }
       if (current.status !== 'cancelled' || current.cancellationSource !== 'admin' || !current.cancelledAt ||
           (req.body?.updatedAt && req.body.updatedAt !== current.updatedAt.toISOString())) {
         throw Object.assign(new Error('الحجز تغيّر أو لم يعد قابلًا للتراجع عن الإلغاء'), { statusCode: 409 });
@@ -2030,7 +1986,7 @@ export async function undoBookingCancellation(req: AuthenticatedAdminRequest, re
       }
       return restored;
     });
-    sendSuccess(res, booking);
+    sendSuccess(res, technician ? { id: booking.id, status: booking.status, cancellationSource: null } : booking);
   } catch (error: any) {
     sendError(res, error.code === 'P2025' ? 'تغيّر الحجز. حدّث الصفحة وحاول مرة أخرى.' :
       error.message || 'تعذر التراجع عن الإلغاء', error.statusCode || 409, error.code);
@@ -2042,27 +1998,17 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
     const { id } = req.params;
     const { technicianId, expectedStatus } = req.body;
 
-    const isTechUser = req.admin?.userType === 'technician' || req.admin?.role === 'technician';
-    if (isTechUser) {
-      const perms = req.admin?.granularPermissions || [];
-      const canAssign = perms.includes('orders.assign_technician') || perms.includes('orders.change_technician') || perms.includes('orders.edit') || perms.includes('orders.manage') || perms.includes('*');
-      if (!canAssign) {
-        auditService.log({
-          actorId: req.admin?._id?.toString() || 'anonymous',
-          actorName: req.admin?.name || req.admin?.username || 'Technician',
-          actorRole: 'technician',
-          action: 'unauthorized_action_attempt',
-          module: 'orders',
-          entityType: 'Booking',
-          entityId: String(id),
-          target: String(id),
-          status: 'warning',
-          details: 'محاولة غير مصرح بها لتعيين أو تغيير الفني',
-          ip: (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || '127.0.0.1',
-          userAgent: (req.headers['user-agent'] as string) || 'Unknown Device',
-        });
-        sendError(res, 'تم رفض العملية: ليس لديك صلاحية تعيين أو تغيير الفني للطلب (orders.assign_technician)', 403, 'FORBIDDEN_ASSIGN_PERMISSION');
-        return;
+    const admin = req.admin;
+    const isTechUser = admin?.userType === 'technician' || admin?.role === 'technician';
+    function checkAssignmentPermission(order: any) {
+      if (isTechUser && admin && !technicianOwnsOrder(admin, order)) {
+        throw Object.assign(new Error('الطلب غير مسند إليك'), { statusCode: 403 });
+      }
+      const permissions = admin?.granularPermissions ?? [];
+      if ((!isTechUser && permissions.length === 0) || admin?.role === 'owner' || admin?.role === 'super_admin') return;
+      const token = order.assignedTechnicianId || order.technician?.id ? 'orders.change_technician' : 'orders.assign_technician';
+      if (![token, 'orders.assign', 'orders.edit', 'orders.manage', 'orders.*', '*'].some(value => permissions.includes(value))) {
+        throw Object.assign(new Error('ليس لديك صلاحية تعيين أو تغيير الفني لهذا الطلب'), { statusCode: 403 });
       }
     }
 
@@ -2071,6 +2017,8 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       sendError(res, 'الحجز غير موجود', 404);
       return;
     }
+
+    checkAssignmentPermission(booking);
 
     if (booking.status === 'completed') {
       sendError(res, 'لا يمكن تعيين فني لطلب مكتمل بالفعل', 422);
@@ -2089,7 +2037,7 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       booking.assignedTechnicianId = null;
       booking.technician = null;
       await booking.save(booking.updatedAt);
-      sendSuccess(res, booking, 'تم إلغاء تعيين الفني بنجاح');
+      sendSuccess(res, isTechUser ? { id: booking.id, status: booking.status } : booking, 'تم إلغاء تعيين الفني بنجاح');
       return;
     }
 
@@ -2106,6 +2054,7 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       if (!freshBooking) {
         throw Object.assign(new Error('الحجز غير موجود'), { statusCode: 404 });
       }
+      checkAssignmentPermission(freshBooking);
       if (expectedStatus === 'confirmed' && freshBooking.status !== 'confirmed') {
         throw Object.assign(new Error('حالة الطلب اتغيرت. حدّث القائمة وحاول تاني.'), { statusCode: 409, code: 'BOOKING_STATUS_CHANGED' });
       }
@@ -2238,7 +2187,7 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
 
       return freshBooking;
     });
-    if (assignedBooking) sendSuccess(res, assignedBooking, `تم تعيين الفني (${tech.name}) للحجز بنجاح`);
+    if (assignedBooking) sendSuccess(res, isTechUser ? { id: assignedBooking.id, status: assignedBooking.status } : assignedBooking, `تم تعيين الفني (${tech.name}) للحجز بنجاح`);
   } catch (err: any) {
     if (err.code === 'P2025') {
       sendError(res, 'تم تغيير الحجز بالفعل. حدّث الصفحة وحاول مرة أخرى.', 409, 'BOOKING_CHANGED');
@@ -2257,6 +2206,13 @@ export async function updateBookingNotes(req: AuthenticatedAdminRequest, res: Re
   const notes = req.body?.notes;
   if (typeof notes !== 'string' || notes.length > 2000) {
     sendError(res, 'الملاحظات يجب أن تكون نصاً لا يتجاوز 2000 حرف', 422, 'INVALID_BOOKING_NOTES');
+    return;
+  }
+
+  const permissions = req.admin?.granularPermissions ?? [];
+  if (permissions.length && req.admin?.role !== 'owner' && req.admin?.role !== 'super_admin' &&
+      !['orders.add_note', 'orders.edit_note', 'orders.edit', 'orders.manage', 'orders.*', '*'].some(token => permissions.includes(token))) {
+    sendError(res, 'ليس لديك صلاحية تعديل ملاحظات الطلب', 403);
     return;
   }
 

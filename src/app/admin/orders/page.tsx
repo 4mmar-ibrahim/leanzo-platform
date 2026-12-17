@@ -45,7 +45,7 @@ import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { useAdminStore } from '@/store/useAdminStore';
 import { useServiceStore } from '@/store/useServiceStore';
-import { hasPermission } from '@/lib/permissions';
+import { canSetOrderStatus, hasPermission } from '@/lib/permissions';
 import { getCategoryDisplayName, computeOrderCategory } from '@/lib/services/categoryUtils';
 import { doesOrderInvolveCategory } from '@/lib/bookingEngine';
 
@@ -61,7 +61,8 @@ const ORDER_STATUS_OPTIONS: StatusOption[] = [
 
 export default function AdminOrdersPage() {
   const currentAdmin = useAdminStore((s) => s.currentAdmin);
-  const canChangeStatus = hasPermission(currentAdmin, 'orders.status');
+  const canChangeStatus = (status: OrderStatus) => canSetOrderStatus(currentAdmin, status);
+  const canReopen = ['reopen', 'edit', 'manage'].some(action => hasPermission(currentAdmin, `orders.${action}`));
   const canEditBooking = hasPermission(currentAdmin, 'orders.edit') && currentAdmin?.role !== 'technician';
   const canAssignTechnician = ['assign', 'assign_technician', 'change_technician', 'edit', 'manage']
     .some(action => hasPermission(currentAdmin, `orders.${action}`));
@@ -389,7 +390,8 @@ export default function AdminOrdersPage() {
 
   const handleQuickStatus = async (orderId: string, status: OrderStatus, note?: string) => {
     try {
-      await updateOrderStatusApi(orderId, status, note);
+      const canAddNote = ['add_note', 'edit_note', 'edit', 'manage'].some(action => hasPermission(currentAdmin, `orders.${action}`));
+      await updateOrderStatusApi(orderId, status, canAddNote ? note : undefined);
       const statusLabelsAr: Record<string, string> = {
         pending: 'قيد المراجعة',
         confirmed: 'مؤكد',
@@ -602,7 +604,7 @@ export default function AdminOrdersPage() {
         onFilterChange={handleFilterChange}
       />
 
-      {selectedOrders.length > 0 && (canChangeStatus || canAssignTechnician) && (
+      {selectedOrders.length > 0 && (bulkStatusActions.some(action => action.targets.length > 0 && canChangeStatus(action.status)) || canAssignTechnician) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-sky-200 bg-sky-50 p-3 text-xs dark:border-sky-800 dark:bg-sky-950/40">
           <span className="font-bold text-sky-700 dark:text-sky-300">تم تحديد {selectedOrders.length} طلبات</span>
           <div className="flex flex-wrap items-center gap-2">
@@ -614,7 +616,7 @@ export default function AdminOrdersPage() {
                 تعيين فني ({confirmedOrders.length})
               </button>
             )}
-            {canChangeStatus && bulkStatusActions.filter(action => action.targets.length > 0).map(action => (
+            {bulkStatusActions.filter(action => action.targets.length > 0 && canChangeStatus(action.status)).map(action => (
               <button key={action.status} type="button" disabled={bulkBusy}
                 onClick={() => void runBulkAction(action.targets, id => updateOrderStatusApi(id, action.status))}
                 className={cn('min-h-11 rounded-xl px-3 font-bold text-white disabled:opacity-50',
@@ -714,10 +716,10 @@ export default function AdminOrdersPage() {
                       {order.technicianName}
                     </span>
                     <div className="flex items-center gap-2">
-                          {!isSub && canEditBooking && (
-                            order.status === 'cancelled' && order.raw.cancellationSource === 'admin'
+                          {!isSub && (
+                            order.status === 'cancelled' && order.raw.cancellationSource === 'admin' && canReopen
                               ? <Link href={`/admin/orders/${order.id}#undo-cancellation`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تراجع عن الإلغاء</Link>
-                              : !['cancelled', 'completed', 'in_progress'].includes(order.status) && order.raw.metadata?.cancellationRequest?.status !== 'pending' &&
+                              : canEditBooking && !['cancelled', 'completed', 'in_progress'].includes(order.status) && order.raw.metadata?.cancellationRequest?.status !== 'pending' &&
                                 <Link href={`/admin/orders/${order.id}#edit-order`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تعديل الطلب</Link>
                           )}
                       {isSub && canDeleteVisit && order.status === 'cancelled' && (
@@ -754,7 +756,7 @@ export default function AdminOrdersPage() {
                               حذف نهائياً
                             </button>
                           )}
-                          {order.status === 'pending' && canChangeStatus && (
+                          {order.status === 'pending' && canChangeStatus('confirmed') && (
                             <button
                               onClick={() => handleQuickStatus(order.id, 'confirmed', 'تم استلام الطلب وتأكيده')}
                               className="px-2.5 py-1 rounded-lg bg-[#0866C6]/10 text-[#0866C6] text-[11px] font-bold hover:bg-[#0866C6] hover:text-white transition-colors cursor-pointer"
@@ -770,7 +772,7 @@ export default function AdminOrdersPage() {
                               تعيين فني
                             </Link>
                           )}
-                          {(order.status === 'assigned' || order.status === 'on_the_way') && canChangeStatus && (
+                          {(order.status === 'assigned' || order.status === 'on_the_way') && canChangeStatus('in_progress') && (
                             <button
                               onClick={() => handleQuickStatus(order.id, 'in_progress', 'بدء تنفيذ الخدمة')}
                               className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-600 text-[11px] font-bold hover:bg-blue-600 hover:text-white transition-colors cursor-pointer"
@@ -778,7 +780,7 @@ export default function AdminOrdersPage() {
                               بدء التنفيذ
                             </button>
                           )}
-                          {order.status === 'in_progress' && canChangeStatus && (
+                          {order.status === 'in_progress' && canChangeStatus('completed') && (
                             <button
                               onClick={() => handleQuickStatus(order.id, 'completed', 'تم الانتهاء من تنفيذ الطلب بنجاح')}
                               className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-600 text-[11px] font-bold hover:bg-emerald-500 hover:text-white transition-colors cursor-pointer"
@@ -909,10 +911,10 @@ export default function AdminOrdersPage() {
                       </td>
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          {!isSub && canEditBooking && (
-                            order.status === 'cancelled' && order.raw.cancellationSource === 'admin'
+                          {!isSub && (
+                            order.status === 'cancelled' && order.raw.cancellationSource === 'admin' && canReopen
                               ? <Link href={`/admin/orders/${order.id}#undo-cancellation`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تراجع عن الإلغاء</Link>
-                              : !['cancelled', 'completed', 'in_progress'].includes(order.status) && order.raw.metadata?.cancellationRequest?.status !== 'pending' &&
+                              : canEditBooking && !['cancelled', 'completed', 'in_progress'].includes(order.status) && order.raw.metadata?.cancellationRequest?.status !== 'pending' &&
                                 <Link href={`/admin/orders/${order.id}#edit-order`} className="inline-flex min-h-11 items-center rounded-lg border px-2 text-xs font-bold">تعديل الطلب</Link>
                           )}
                           {isSub && canDeleteVisit && order.status === 'cancelled' && (
@@ -953,7 +955,7 @@ export default function AdminOrdersPage() {
                               >
                                 <Printer className="w-3.5 h-3.5" />
                               </button>
-                              {order.status === 'pending' && canChangeStatus && (
+                              {order.status === 'pending' && canChangeStatus('confirmed') && (
                                 <button
                                   onClick={() => handleQuickStatus(order.id, 'confirmed', 'تم استلام الطلب وتأكيده')}
                                   className="p-1.5 rounded-lg bg-[#0866C6]/10 text-[#0866C6] hover:bg-[#0866C6] hover:text-white transition-colors cursor-pointer"
@@ -971,7 +973,7 @@ export default function AdminOrdersPage() {
                                   <HardHat className="w-3.5 h-3.5" />
                                 </Link>
                               )}
-                              {(order.status === 'assigned' || order.status === 'on_the_way') && canChangeStatus && (
+                              {(order.status === 'assigned' || order.status === 'on_the_way') && canChangeStatus('in_progress') && (
                                 <button
                                   onClick={() =>
                                     handleQuickStatus(order.id, 'in_progress', 'بدء تنفيذ الخدمة')
@@ -982,7 +984,7 @@ export default function AdminOrdersPage() {
                                   <PlayCircle className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                              {order.status === 'in_progress' && canChangeStatus && (
+                              {order.status === 'in_progress' && canChangeStatus('completed') && (
                                 <button
                                   onClick={() =>
                                     handleQuickStatus(order.id, 'completed', 'تم الانتهاء من تنفيذ الطلب بنجاح')
@@ -993,7 +995,7 @@ export default function AdminOrdersPage() {
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
-                              {order.status !== 'cancelled' && order.status !== 'completed' && canChangeStatus && (
+                              {order.status !== 'cancelled' && order.status !== 'completed' && canChangeStatus('cancelled') && (
                                 <button
                                   onClick={() =>
                                     handleQuickStatus(order.id, 'cancelled', 'إلغاء بواسطة الإدارة')

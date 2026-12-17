@@ -24,6 +24,20 @@ function findTechnicianByIdOrMongoId(id: string) {
  */
 export async function getAllTechniciansAdmin(req: AuthenticatedAdminRequest, res: Response): Promise<void> {
   try {
+    const admin = req.admin;
+    const permissions = admin?.granularPermissions ?? [];
+    const assignmentOnly = admin?.role !== 'owner' && admin?.role !== 'super_admin' &&
+      (admin?.role === 'technician' || admin?.userType === 'technician' ||
+        (permissions.some(token => ['orders.assign', 'orders.assign_technician', 'orders.change_technician', 'orders.manage'].includes(token)) &&
+         !permissions.some(token => ['technicians.view', 'technicians.edit', 'technicians.*', '*'].includes(token))));
+    if (assignmentOnly) {
+      const technicians = await Technician.find({ active: { $ne: false } })
+        .select('id name specialty avatar rating status available active')
+        .sort({ name: 1 }).lean();
+      sendSuccess(res, technicians);
+      return;
+    }
+
     const { search, status, active } = req.query;
 
     const filter: any = {};

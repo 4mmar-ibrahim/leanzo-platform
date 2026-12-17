@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import prisma from '../src/config/prisma.js';
 import {
-  editBookingServices, getCustomerBookings, undoBookingCancellation, updateBookingStatus,
+  editBookingServices, getAllBookingsAdmin, getBookingById, getCustomerBookings, undoBookingCancellation, updateBookingStatus,
 } from '../src/controllers/bookingController.js';
 
 async function run() {
@@ -33,10 +33,11 @@ async function run() {
   };
   const initial = await prisma.booking.create({ data: seed });
 
-  async function call<T extends Request>(handler: (req: T, res: Response) => Promise<unknown>, body: object, expected: number, asAdmin = true) {
+  async function call<T extends Request>(handler: (req: T, res: Response) => Promise<unknown>, body: object, expected: number, asAdmin: boolean | string[] = true) {
     const req = {
       params: { id: seed.id }, body, get: () => undefined,
-      ...(asAdmin ? { admin: { _id: 'test-owner', role: 'owner' } } : { user: { _id: customer.id } }),
+      headers: {}, query: { bookingDateFrom: date, bookingDateTo: date },
+      ...(Array.isArray(asAdmin) ? { admin: { _id: 'test-tech', technicianId: 'test-tech', role: 'technician', granularPermissions: asAdmin } } : asAdmin ? { admin: { _id: 'test-owner', role: 'owner' } } : { user: { _id: customer.id } }),
     } as unknown as T;
     let status = 200;
     let result: any;
@@ -89,6 +90,28 @@ async function run() {
   assert.equal(await prisma.notification.count({ where: { target: 'customer', userId: customer.id } }), 4);
   await call(undoBookingCancellation, {}, 409);
   assert.equal(await prisma.notification.count({ where: { target: 'customer', userId: customer.id } }), 4);
+  await call(updateBookingStatus, { status: 'cancelled' }, 403, ['orders.cancel']);
+  await prisma.booking.update({ where: { id: seed.id }, data: { status: 'assigned', assignedTechnicianId: 'test-tech' } });
+  await prisma.booking.create({ data: { ...seed, id: 'order-test-other-technician', assignedTechnicianId: 'other-tech' } });
+  await call(getAllBookingsAdmin, {}, 403, ['orders.start_execution']);
+  const calendar = await call(getAllBookingsAdmin, {}, 200, ['orders.view_calendar']);
+  assert.deepEqual(calendar.bookings.map((entry: { id: string }) => entry.id), [seed.id]);
+  assert.equal((await call(getBookingById, {}, 200, ['orders.view_calendar'])).id, seed.id);
+  await call(updateBookingStatus, { status: 'on_the_way' }, 403, ['orders.view_calendar']);
+  await prisma.booking.createMany({ data: [
+    { ...seed, id: 'order-test-legacy-date', date: `${date}T13:00:00.000Z`, assignedTechnicianId: 'test-tech' },
+    { ...seed, id: 'order-test-next-day', date: new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10),
+      assignedTechnicianId: 'test-tech' },
+  ] });
+  const todayOrders = await call(getAllBookingsAdmin, {}, 200, ['orders.view_calendar']);
+  assert.deepEqual(todayOrders.bookings.map((entry: { id: string }) => entry.id).sort(),
+    [seed.id, 'order-test-legacy-date'].sort());
+  await call(updateBookingStatus, { status: 'on_the_way' }, 403, ['orders.view_assigned']);
+  await call(updateBookingStatus, { status: 'on_the_way' }, 200, ['orders.start_execution']);
+  await call(updateBookingStatus, { status: 'cancelled' }, 403, ['orders.start_execution']);
+  await call(updateBookingStatus, { status: 'in_progress' }, 200, ['orders.start_execution']);
+  await call(updateBookingStatus, { status: 'completed' }, 200, ['orders.mark_finished']);
+  assert.equal((await prisma.booking.findUniqueOrThrow({ where: { id: seed.id } })).status, 'completed');
   console.log('Booking edits, customer sync and cancellation undo passed.');
 }
 
