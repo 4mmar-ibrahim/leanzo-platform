@@ -41,7 +41,9 @@ export function AdminStepCustomerSelect({
   const addStoreCustomer = useCustomerStore((s) => s.addCustomer);
 
   const [apiCustomers, setApiCustomers] = useState<CustomerProfile[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'active' | 'frequent'>('all');
 
@@ -59,13 +61,22 @@ export function AdminStepCustomerSelect({
     let isMounted = true;
     const fetchAllCustomers = async () => {
       setIsLoading(true);
+      setLoadFailed(false);
       try {
-        const res = await cleanzoApi.admin.getCustomers({ limit: 100 });
-        if (isMounted && res && res.customers) {
-          setApiCustomers(res.customers);
+        const customers: CustomerProfile[] = [];
+        let pages = 1;
+        for (let page = 1; page <= pages && isMounted; page++) {
+          const response = await cleanzoApi.admin.getCustomers({ page, limit: 100 });
+          if (!Array.isArray(response?.customers) || !Number.isSafeInteger(response.pagination?.pages) ||
+              response.pagination.pages < 1) {
+            throw new Error('Invalid customer list response');
+          }
+          customers.push(...response.customers);
+          pages = response.pagination.pages;
         }
+        if (isMounted) setApiCustomers(customers);
       } catch {
-        // Fallback to local store
+        if (isMounted) setLoadFailed(true);
       } finally {
         if (isMounted) setIsLoading(false);
       }
@@ -75,7 +86,7 @@ export function AdminStepCustomerSelect({
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [loadAttempt]);
 
   // Merge unique customers by ID or Phone
   const allCustomers = useMemo(() => {
@@ -301,7 +312,7 @@ export function AdminStepCustomerSelect({
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
             }`}
           >
-            {isAr ? 'جميع العملاء' : 'All'} ({allCustomers.length})
+            {isAr ? 'جميع العملاء' : 'All'} {!isLoading && !loadFailed && `(${allCustomers.length})`}
           </button>
           <button
             type="button"
@@ -329,10 +340,18 @@ export function AdminStepCustomerSelect({
 
       {/* Customer Cards Grid */}
       <div>
-        {isLoading && allCustomers.length === 0 ? (
+        {isLoading ? (
           <div className="py-16 text-center space-y-2">
             <Loader2 className="w-6 h-6 text-[#0866C6] animate-spin mx-auto" />
             <p className="text-xs text-slate-500">{isAr ? 'جاري تحميل قائمة العملاء...' : 'Loading customers...'}</p>
+          </div>
+        ) : loadFailed ? (
+          <div role="alert" className="space-y-2 rounded-xl border p-4 text-sm">
+            <p>{isAr ? 'تعذر تحميل قائمة العملاء كاملة.' : 'Could not load the full customer list.'}</p>
+            <button type="button" className="min-h-11 font-bold text-sky-600 dark:text-sky-300"
+              onClick={() => setLoadAttempt(attempt => attempt + 1)}>
+              {isAr ? 'إعادة المحاولة' : 'Try again'}
+            </button>
           </div>
         ) : filteredCustomers.length === 0 ? (
           <div className="py-14 text-center rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-800 p-6 space-y-3">
