@@ -2065,11 +2065,13 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       // Authoritative Schedule overlap prevention check:
       const currentInterval = getBookingTimeInterval(freshBooking);
       const cleanDate = String(freshBooking.date || '').split('T')[0].trim();
+      const nextDate = getExclusiveAppointmentDateEnd(cleanDate);
+      const dateFilter = nextDate ? { $gte: cleanDate, $lt: nextDate } : cleanDate;
 
-      // 1. Check other active regular bookings assigned to this technician on the same date (any category) - Authoritative MongoDB
+      // 1. Check other active regular bookings assigned to this technician on the same date (any category)
       const conflictingBookings = await Booking.find({
         id: { $ne: freshBooking.id },
-        date: cleanDate,
+        date: dateFilter,
         status: { $nin: ['cancelled', 'CANCELLED'] },
         $or: [
           { assignedTechnicianId: tech.id },
@@ -2088,7 +2090,7 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       // 2. Check other active subscription visits assigned to this technician on the same date
       const { SubscriptionVisit } = await import('../models/SubscriptionVisit.js');
       const conflictingVisits = await SubscriptionVisit.find({
-        date: cleanDate,
+        date: dateFilter,
         status: { $nin: ['cancelled', 'CANCELLED'] },
         $or: [
           { assignedTechnicianId: tech.id },

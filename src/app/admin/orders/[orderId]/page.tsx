@@ -1,6 +1,5 @@
 'use client';
 
-import { formatTimeTo12Hour } from '@/lib/timeUtils';
 
 import React, { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -58,7 +57,6 @@ export default function AdminOrderDetailPage() {
 
   const updateOrderStatusApi = useOrderStore((s) => s.updateOrderStatusApi);
   const updateOrderNotes = useOrderStore((s) => s.updateOrderNotes);
-  const orders = useOrderStore((s) => s.orders);
   const fetchAdminOrders = useOrderStore((s) => s.fetchAdminOrders);
   const technicians = useTechnicianStore((s) => s.technicians);
   const fetchTechnicians = useTechnicianStore((s) => s.fetchTechnicians);
@@ -91,20 +89,10 @@ export default function AdminOrderDetailPage() {
   const [subscriptionVisits, setSubscriptionVisits] = useState<any[]>([]);
   const [dayOrders, setDayOrders] = useState<any[]>([]);
 
-  // Memoize unified orders list for robust cross-category conflict detection
-  const allOrdersForConflict = React.useMemo(() => {
-    const map = new Map<string, any>();
-    for (const o of orders) {
-      if (o?.id) map.set(o.id, o);
-    }
-    for (const o of dayOrders) {
-      if (o?.id) map.set(o.id, o);
-    }
-    return Array.from(map.values());
-  }, [orders, dayOrders]);
-
   const handleOpenAssignModal = async () => {
     setTechSearch('');
+    setDayOrders([]);
+    setSubscriptionVisits([]);
     setAssignModalOpen(true);
     // Always fetch fresh technicians, date-specific orders (across all categories), and subscription visits
     setIsFetchingTechs(true);
@@ -331,16 +319,6 @@ export default function AdminOrderDetailPage() {
     if (!order) return;
     if (!canAssign) {
       toast.error('ليس لديك صلاحية لتعيين الفنيين');
-      return;
-    }
-
-    // Overlap prevention check across all categories
-    const conflict = findConflictingOrder(order, tech.id, allOrdersForConflict, subscriptionVisits);
-    if (conflict) {
-      const conflictTime = formatTimeTo12Hour(conflict.time || `${conflict.scheduledStart} – ${conflict.scheduledEnd}`, { locale: 'ar' });
-      toast.error(
-        `تعذر إسناد الطلب للفني (${tech.name}): الفني مرتبط بالفعل بحجز آخر متعارض في نفس التاريخ (${order.date}) في الفترة من ${conflictTime} (${conflict.type === 'visit' ? 'زيارة اشتراك' : 'طلب'} #${conflict.id}). يرجى اختيار فني آخر غير متعارض.`
-      );
       return;
     }
 
@@ -1130,8 +1108,8 @@ export default function AdminOrderDetailPage() {
 
               // Sort technicians: available workers first, conflicting ones below
               const sorted = [...filtered].sort((a, b) => {
-                const confA = findConflictingOrder(order, a.id, allOrdersForConflict, subscriptionVisits);
-                const confB = findConflictingOrder(order, b.id, allOrdersForConflict, subscriptionVisits);
+                const confA = findConflictingOrder(order, a.id, dayOrders, subscriptionVisits);
+                const confB = findConflictingOrder(order, b.id, dayOrders, subscriptionVisits);
                 if (!confA && confB) return -1;
                 if (confA && !confB) return 1;
                 return 0;
@@ -1144,13 +1122,13 @@ export default function AdminOrderDetailPage() {
                       <Clock className="w-3.5 h-3.5 text-sky-500" />
                       <span>موعد الطلب: <strong className="font-mono text-slate-900 dark:text-white">{order.date}</strong> ({schedule.displayTime})</span>
                     </span>
-                    <span className="text-[10px] text-slate-400 font-semibold">استبعاد التعارض تلقائياً</span>
+                    <span className="text-[10px] text-slate-400 font-semibold">الخادم يتحقق من الإتاحة عند الإسناد</span>
                   </div>
 
                   {sorted.map((t) => {
                     const isCurrent = order.technician?.id === t.id || (order as any).assignedTechnicianId === t.id;
                     const isAssigningThis = assigningTechId === t.id;
-                    const conflictingOrder = findConflictingOrder(order, t.id, allOrdersForConflict, subscriptionVisits);
+                    const conflictingOrder = findConflictingOrder(order, t.id, dayOrders, subscriptionVisits);
                     const isConflicting = !!conflictingOrder;
 
                     return (
@@ -1192,7 +1170,7 @@ export default function AdminOrderDetailPage() {
                               <div className="pt-0.5 space-y-0.5">
                                 <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
                                   <AlertCircle className="w-3 h-3 text-rose-500 shrink-0" />
-                                  <span>غير متاح (تعارض في المواعيد)</span>
+                                  <span>تعارض محتمل</span>
                                 </span>
                                 <p className="text-[10px] text-rose-600 dark:text-rose-400 font-medium">
                                   مرتبط بـ {conflictingOrder.type === 'visit' ? 'زيارة اشتراك' : 'الطلب'} #{conflictingOrder.id} ({conflictingOrder.time})
@@ -1223,23 +1201,21 @@ export default function AdminOrderDetailPage() {
                         <button
                           type="button"
                           onClick={() => handleAssignTech(t)}
-                          disabled={isAssigningThis || isConflicting}
+                          disabled={Boolean(assigningTechId)}
                           title={
                             isConflicting
-                              ? `غير متاح لوجود تعارض مع ${conflictingOrder.type === 'visit' ? 'زيارة اشتراك' : 'الطلب'} #${conflictingOrder.id} (${conflictingOrder.time})`
+                              ? `راجع التعارض المحتمل مع ${conflictingOrder.type === 'visit' ? 'زيارة اشتراك' : 'الطلب'} #${conflictingOrder.id} (${conflictingOrder.time})`
                               : undefined
                           }
                           className={cn(
                             'px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shrink-0',
-                            isConflicting
-                              ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed border border-slate-200 dark:border-slate-700'
-                              : isCurrent
+                            isCurrent
                               ? 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-sky-500 hover:text-white cursor-pointer'
                               : 'bg-sky-500 hover:bg-sky-600 text-white shadow-xs cursor-pointer'
                           )}
                         >
                           {isAssigningThis && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
-                          <span>{isConflicting ? 'متعارض' : isCurrent ? 'إعادة الإسناد' : 'إسناد'}</span>
+                          <span>{isCurrent ? 'إعادة الإسناد' : 'إسناد'}</span>
                         </button>
                       </div>
                     );

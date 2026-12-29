@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { Request, Response } from 'express';
 import prisma from '../src/config/prisma.js';
 import {
-  editBookingServices, getAllBookingsAdmin, getBookingById, getCustomerBookings, undoBookingCancellation, updateBookingStatus,
+  assignTechnicianToBooking, editBookingServices, getAllBookingsAdmin, getBookingById, getCustomerBookings, undoBookingCancellation, updateBookingStatus,
 } from '../src/controllers/bookingController.js';
 
 async function run() {
@@ -33,9 +33,9 @@ async function run() {
   };
   const initial = await prisma.booking.create({ data: seed });
 
-  async function call<T extends Request>(handler: (req: T, res: Response) => Promise<unknown>, body: object, expected: number, asAdmin: boolean | string[] = true) {
+  async function call<T extends Request>(handler: (req: T, res: Response) => Promise<unknown>, body: object, expected: number, asAdmin: boolean | string[] = true, id = seed.id) {
     const req = {
-      params: { id: seed.id }, body, get: () => undefined,
+      params: { id }, body, get: () => undefined,
       headers: {}, query: { bookingDateFrom: date, bookingDateTo: date },
       ...(Array.isArray(asAdmin) ? { admin: { _id: 'test-tech', technicianId: 'test-tech', role: 'technician', granularPermissions: asAdmin } } : asAdmin ? { admin: { _id: 'test-owner', role: 'owner' } } : { user: { _id: customer.id } }),
     } as unknown as T;
@@ -112,6 +112,21 @@ async function run() {
   await call(updateBookingStatus, { status: 'in_progress' }, 200, ['orders.start_execution']);
   await call(updateBookingStatus, { status: 'completed' }, 200, ['orders.mark_finished']);
   assert.equal((await prisma.booking.findUniqueOrThrow({ where: { id: seed.id } })).status, 'completed');
+  const technicianId = 'cross-category-tech';
+  await prisma.technician.create({ data: { id: technicianId, name: 'فني الاختبار', phone: '01000000002', status: 'busy' } });
+  const assignmentSlot = (start: string, end: string) => ({
+    time: `${start} – ${end}`, timeSlotStart: start, scheduledStart: start, scheduledEnd: end,
+  });
+  await prisma.booking.createMany({ data: [
+    { ...seed, id: 'order-test-home', category: 'home', date: `${date}T00:00:00.000Z`,
+      status: 'assigned', assignedTechnicianId: technicianId, ...assignmentSlot('10:00', '11:00') },
+    { ...seed, id: 'order-test-car-overlap', ...assignmentSlot('10:45', '11:15') },
+    { ...seed, id: 'order-test-car-next', ...assignmentSlot('11:00', '11:30') },
+    { ...seed, id: 'order-test-home-later', category: 'home', ...assignmentSlot('15:00', '15:30') },
+  ] });
+  await call(assignTechnicianToBooking, { technicianId }, 409, true, 'order-test-car-overlap');
+  await call(assignTechnicianToBooking, { technicianId }, 200, true, 'order-test-car-next');
+  await call(assignTechnicianToBooking, { technicianId }, 200, true, 'order-test-home-later');
   console.log('Booking edits, customer sync and cancellation undo passed.');
 }
 
