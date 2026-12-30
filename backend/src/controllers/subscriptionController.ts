@@ -758,7 +758,7 @@ export async function assignTechnicianToVisitAdmin(req: AuthenticatedAdminReques
               { date: cleanDate },
               { date: { startsWith: cleanDate } },
             ],
-            status: { notIn: ['cancelled', 'CANCELLED'] },
+            status: { notIn: ['cancelled', 'CANCELLED', 'completed', 'COMPLETED'] },
             AND: [
               {
                 OR: [
@@ -793,7 +793,7 @@ export async function assignTechnicianToVisitAdmin(req: AuthenticatedAdminReques
               { date: cleanDate },
               { date: { startsWith: cleanDate } },
             ],
-            status: { notIn: ['cancelled', 'CANCELLED'] },
+            status: { notIn: ['cancelled', 'CANCELLED', 'completed', 'COMPLETED'] },
             AND: [
               {
                 OR: [

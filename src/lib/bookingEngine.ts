@@ -174,7 +174,7 @@ export function findConflictingOrder(
   const regularConflict = allOrders.find((o) => {
     if (!o) return false;
     if (o.id === targetOrder.id) return false;
-    if (o.status === 'cancelled' || o.status === 'CANCELLED') return false;
+    if (['cancelled', 'completed'].includes(String(o.status).toLowerCase())) return false;
     const oDateNorm = String(o.date || '').split('T')[0].trim();
     if (oDateNorm !== targetDateNorm) return false;
 
@@ -195,7 +195,7 @@ export function findConflictingOrder(
     const visitConflict = subscriptionVisits.find((v) => {
       if (!v) return false;
       if (v.id === targetOrder.id) return false;
-      if (v.status === 'cancelled' || v.status === 'CANCELLED') return false;
+      if (['cancelled', 'completed'].includes(String(v.status).toLowerCase())) return false;
       const vDateNorm = String(v.date || '').split('T')[0].trim();
       if (vDateNorm !== targetDateNorm) return false;
 

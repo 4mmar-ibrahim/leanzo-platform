@@ -2072,7 +2072,7 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       const conflictingBookings = await Booking.find({
         id: { $ne: freshBooking.id },
         date: dateFilter,
-        status: { $nin: ['cancelled', 'CANCELLED'] },
+        status: { $nin: ['cancelled', 'CANCELLED', 'completed', 'COMPLETED'] },
         $or: [
           { assignedTechnicianId: tech.id },
           { 'technician.id': tech.id },
@@ -2091,7 +2091,7 @@ export async function assignTechnicianToBooking(req: AuthenticatedAdminRequest, 
       const { SubscriptionVisit } = await import('../models/SubscriptionVisit.js');
       const conflictingVisits = await SubscriptionVisit.find({
         date: dateFilter,
-        status: { $nin: ['cancelled', 'CANCELLED'] },
+        status: { $nin: ['cancelled', 'CANCELLED', 'completed', 'COMPLETED'] },
         $or: [
           { assignedTechnicianId: tech.id },
           { 'technician.id': tech.id },

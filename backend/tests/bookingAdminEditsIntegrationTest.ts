@@ -127,6 +127,10 @@ async function run() {
   await call(assignTechnicianToBooking, { technicianId }, 409, true, 'order-test-car-overlap');
   await call(assignTechnicianToBooking, { technicianId }, 200, true, 'order-test-car-next');
   await call(assignTechnicianToBooking, { technicianId }, 200, true, 'order-test-home-later');
+  await prisma.booking.update({ where: { id: 'order-test-home' }, data: { status: 'completed' } });
+  await prisma.booking.create({ data: { ...seed, id: 'order-test-completed-overlap', ...assignmentSlot('10:30', '10:45') } });
+  await call(assignTechnicianToBooking, { technicianId }, 200, true, 'order-test-completed-overlap');
+  await call(assignTechnicianToBooking, { technicianId }, 409, true, 'order-test-car-overlap');
   console.log('Booking edits, customer sync and cancellation undo passed.');
 }
 
